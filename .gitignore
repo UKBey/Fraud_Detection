@@ -1,0 +1,39 @@
+# Python environments and caches
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+.kaggle/
+kaggle.json
+.aws/
+
+# Generated data, model artifacts, runs and reports
+/time_splits/
+/behavioral_features/
+/graph_features/
+/graphsage_data/
+/graphsage_data_incomplete_*/
+/baseline_models/
+/no_balance_models/
+/behavioral_models/
+/graph_baseline_models/
+/graphsage_models/
+/dashboard_runs/
+/dataset_reports/
+/output/
+/tmp/
+/datasets/kaggle_cache/
+
+# Machine-local or temporary files
+*.log
+.DS_Store
+Thumbs.db

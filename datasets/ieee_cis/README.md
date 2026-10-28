@@ -1,0 +1,19 @@
+# IEEE-CIS Fraud Detection
+
+Source: https://www.kaggle.com/competitions/ieee-fraud-detection/data
+
+The competition requires Kaggle authentication and acceptance of its rules. Download
+`train_transaction.csv` and place it in this directory, or run
+`python scripts/download_ieee_cis.py` after configuring Kaggle authentication and
+accepting the competition rules. The helper preserves an existing file.
+
+The dashboard trains IEEE-CIS XGBoost, balanced logistic regression and balanced
+Random Forest on the same chronological 70/15/15 split of the
+labelled training transactions. Its final 15% is an internal holdout; Kaggle's
+`test_transaction.csv` has no public labels and is not used as a scored test set.
+Transaction and card features are used. Missing values are imputed using training
+data only for logistic regression and Random Forest, and logistic inputs are scaled
+using training data only. Categorical values use train-fitted ordinal codes; logistic
+coefficients are descriptive and should be interpreted cautiously for such fields.
+Identity data is not joined, and the PAYSim-specific graph models are not offered
+for IEEE-CIS.

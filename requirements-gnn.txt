@@ -1,0 +1,8 @@
+# gnn_test.ipynb installs these in .venv-graphsage-runall automatically.
+# First: torch==2.8.0 from https://download.pytorch.org/whl/cpu (or cu128).
+# Then: pyg_lib==0.6.0 with --no-index --only-binary=:all: from
+# https://data.pyg.org/whl/torch-2.8.0+cpu.html (or +cu128.html).
+torch-geometric==2.6.1
+numpy==1.26.4
+pandas==2.2.3
+scikit-learn==1.6.1
