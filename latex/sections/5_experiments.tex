@@ -1,0 +1,111 @@
+\section{Experimental Results}
+\label{sec:experiments}
+This section reports the local experiment snapshot extracted on 29 October
+2026. All tables were generated from saved metrics, not copied from published
+leaderboards. The latest completed run for each detector and setting was used;
+the highest-scoring historical run was not selected retrospectively.
+
+\subsection{Data partitions and reproducibility}
+PAYSim uses existing time-step splits: training steps 1--520, validation
+521--631 and test 632--743. IEEE-CIS is sorted by transaction time and ID;
+70\% and 85\% boundary positions define timestamp cutoffs, keeping equal-time
+transactions together. This yields an internal labeled holdout rather than the
+competition's unlabeled test file. Elliptic uses training 1--28, validation
+29--34 and test 35--42 for the pre-change setting; the stress setting uses
+training 1--34, validation 35--42 and test 43--49.
+
+\input{generated/split_counts}
+
+Baseline settings vary by model family. Tree depth, boosting rounds, learning
+rate and early stopping are selected in the training center. The recorded
+Elliptic GNN runs used 10 epochs and hidden dimension 64. The second common
+algorithm uses the fixed smoothing and evidence rules in
+Equations~\ref{eq:conditional}--\ref{eq:score}. Its threshold is selected by
+validation F1. Comparisons therefore describe the recorded configurations,
+not an exhaustive search over each family's best achievable performance.
+
+The generated provenance snapshot retains run IDs, source metric paths and
+the reported values. The helper \texttt{build\_report\_assets.py} refreshes
+tables and figures from the local artifacts. Fixed model seeds aid
+repeatability, but single runs do not establish uncertainty intervals or
+statistical significance.
+
+\subsection{PAYSim}
+\input{generated/results_paysim}
+Full XGBoost achieved F1 0.9393 and CatBoost achieved 0.9359. The two models
+offered different error trade-offs: Full XGBoost produced 85 false positives
+and 68 false negatives; CatBoost produced 60 and 98. The common algorithm
+achieved F1 0.5713 with 396 false positives and 593 false negatives.
+
+Feature access is essential to interpretation. Full XGBoost and the additional
+tabular baselines use pre- and post-transaction balances. The common algorithm
+uses the sender's prior balance but not post-transaction balances, while the
+behavioral and graph baselines use their own approved features. This is not a
+controlled comparison in which only the learning algorithm changes. If a
+decision must precede transaction completion, post-transaction fields require
+a separate availability assessment.
+
+\subsection{IEEE-CIS}
+\input{generated/results_ieee_cis}
+The latest CatBoost run achieved F1 0.5329 and AP 0.5253, making it the strongest
+recorded F1 result in this setting. It detected 1,452 of 3,083 fraud examples,
+while missing 1,631. The extended LightGBM model added V and identity features
+but achieved F1 0.4998. More input fields did not produce a consistent gain in
+these configurations.
+
+The common algorithm achieved F1 0.2949 and AP 0.2059, with 3,120 false positives
+and 2,010 missed fraud examples. It improved on its first version, whose F1 was
+0.0927, but remained behind the strongest tree baselines. The common adapter
+uses a smaller feature set; its limitations cannot be attributed only to the
+scoring formula.
+
+\subsection{Elliptic before the change point}
+\input{generated/results_elliptic_pre}
+The common algorithm achieved F1 0.8576, compared with Random Forest at 0.8432.
+Its precision was 0.9022 and recall 0.8173: 747 of 914 labeled illicit examples
+were detected, with 81 false positives and 167 false negatives. Random Forest
+had higher AP, 0.9082 versus 0.8901, illustrating that a better result at one
+decision threshold does not imply better ranking at all thresholds.
+
+The recorded GraphSAGE, GCN and GAT runs had lower F1 values than the strongest
+tabular configurations. Their short training budget and snapshot protocol are
+part of the comparison; these results do not establish a general inferiority
+of graph learning.
+
+\subsection{Elliptic post-change stress test}
+\input{generated/results_elliptic}
+All recorded approaches performed poorly on steps 43--49. The common algorithm
+detected only one of 169 labeled illicit transactions, with 66 false positives,
+yielding F1 0.0085. Graph + XGBoost achieved F1 0.0300. The original dataset
+study also documents poor post-step-43 performance associated with a
+dark-market shutdown~\cite{weber2019elliptic}. The local collapse is consistent
+with a difficult temporal shift, although this observation alone does not
+identify the cause of every prediction error.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{recorded_results.png}
+\caption{Common algorithm v2 and the highest recorded non-custom baseline value
+for each metric within each setting. The baseline attaining the highest F1
+need not attain the highest AP. Datasets and feature sets differ.}
+\label{fig:results-summary}
+\end{figure}
+
+\subsection{Interpretation and threats to validity}
+Version 2 improved common-algorithm F1 from 0.0851 to 0.5713 on PAYSim, from
+0.0927 to 0.2949 on IEEE-CIS and from 0.1724 to 0.8576 on pre-change Elliptic.
+Its stress-test F1 fell from 0.0502 to 0.0085. The earlier stress result detected
+more positives by producing 6,051 false alarms, whereas version 2 produced 66.
+These different policies demonstrate why F1, recall and error counts should
+be examined together.
+
+Several limitations prevent confirmatory claims. Test outcomes were inspected
+during iterative development, and model families use different features and
+training budgets. The pre-change Elliptic test period is also the stress
+setting's validation period, so the two settings are not independent
+experiments. Elliptic evaluation covers labeled nodes only; the label selection
+mechanism may limit population-level conclusions. Synthetic PAYSim behavior
+and post-transaction inputs further limit external validity. A future final
+evaluation should freeze the pipeline, predefine its policy and use fresh
+chronological data that has not guided development.
+\clearpage

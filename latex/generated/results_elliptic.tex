@@ -1,0 +1,22 @@
+\begin{table}[htbp]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\caption{Recorded test results for Elliptic stress test. P, R, F1 and AP are percentages.}
+\label{tab:results-elliptic}
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & P & R & F1 & AP & FP & FN \\
+\midrule
+Graph + XGBoost & 9.68 & 1.78 & 3.00 & 3.87 & 28 & 166 \\
+Logistic regression & 1.93 & 5.92 & 2.92 & 3.78 & 507 & 159 \\
+LightGBM & 7.69 & 1.78 & 2.88 & 3.87 & 36 & 166 \\
+XGBoost & 6.98 & 1.78 & 2.83 & 3.64 & 40 & 166 \\
+GCN & 1.35 & 7.69 & 2.30 & 3.36 & 950 & 156 \\
+CatBoost & 7.14 & 1.18 & 2.03 & 3.71 & 26 & 167 \\
+Random Forest & 5.71 & 1.18 & 1.96 & 3.08 & 33 & 167 \\
+GAT & 0.82 & 2.96 & 1.28 & 2.46 & 605 & 164 \\
+GraphSAGE & 0.58 & 2.37 & 0.94 & 2.59 & 681 & 165 \\
+Common risk v2 & 1.49 & 0.59 & 0.85 & 2.18 & 66 & 168 \\
+\bottomrule
+\end{tabular}
+\end{table}

@@ -27,8 +27,20 @@ def execute(run_dir, record):
     params = record["parameters"]
     out = run_dir / "artifacts"
     out.mkdir(exist_ok=True)
-    if model in ("ieee_xgboost", "ieee_logistic", "ieee_forest"):
+    if model == "risk_rules":
+        from train_risk_algorithm import train
+        return train(out, record["dataset"], threshold=params.get("threshold"))
+    if model.startswith("elliptic_"):
+        from train_elliptic import train
+        return train(out, params, model, dataset=record["dataset"])
+    if model == "ieee_lightgbm_extended":
+        from train_ieee_extended import train
+        return train(out, params)
+    if model in ("ieee_xgboost", "ieee_logistic", "ieee_forest", "ieee_behavioral", "ieee_graph", "ieee_graphsage", "ieee_catboost", "ieee_lightgbm"):
         from train_ieee_cis import train
+        return train(out, params, model_kind=model)
+    if model in ("paysim_logistic", "paysim_forest", "paysim_catboost", "paysim_lightgbm"):
+        from train_paysim_models import train
         return train(out, params, model_kind=model)
     if model == "graphsage":
         import graphsage_utils
@@ -148,7 +160,7 @@ def main():
         metrics = json.loads(metric_path.read_text(encoding="utf-8"))
         if metrics.get("split") != "test" or not all(key in metrics for key in ("f1_score", "precision", "recall")):
             raise ValueError("Final test metrics are incomplete.")
-        if not record["model"].startswith("ieee_"):
+        if record["model"] != "risk_rules" and not record["model"].startswith(("ieee_", "elliptic_")):
             save_predictions(run_dir, record["model"], metrics)
         record.update(status="completed", metrics=metrics, metrics_file=str(metric_path.relative_to(run_dir)))
     except BaseException as error:

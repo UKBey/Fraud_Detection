@@ -1,0 +1,30 @@
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+\label{sec:abstract}
+
+A local experimentation platform was developed for financial fraud detection
+using PAYSim, IEEE-CIS and the Elliptic Bitcoin transaction graph. Chronological
+dataset preparation, conventional machine learning models, graph neural
+networks and a common risk scoring algorithm were integrated into the platform.
+Dataset-specific adapters were used to supply numerical representations to the
+same scoring procedure. In the second algorithm version, smoothed
+class-conditional feature frequencies were estimated from labeled training
+examples and combined into a bounded risk score. The decision threshold was
+selected on validation data. Dated experiments and threshold scenarios based
+on stored test predictions were made accessible through a web dashboard.
+
+F1 scores of 0.5713 on PAYSim, 0.2949 on IEEE-CIS and 0.8576 on Elliptic before
+time step 43 were obtained with the second algorithm version. An F1 score of
+0.0085 was obtained on the Elliptic post-change stress test. A shared software
+interface was therefore demonstrated across datasets, while consistent
+predictive performance was not established. Comparisons were also affected by
+feature availability: post-transaction balances were used by some PAYSim
+baselines, and different relational inputs were used by graph models. The
+results were treated as development-stage findings because test outcomes had
+been inspected during development. A reproducible comparison workflow and an
+inspectable scoring implementation were delivered; production deployment,
+probability calibration and unlabeled-file inference remained future work.
+
+\medskip
+\noindent\textbf{Keywords:} fraud detection, risk scoring, chronological
+evaluation, graph learning, class imbalance, experiment dashboard.

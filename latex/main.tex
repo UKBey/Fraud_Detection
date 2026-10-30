@@ -1,0 +1,86 @@
+\documentclass[a4paper, titlepage, 12pt]{article}
+\usepackage[left=3cm, right=3cm, top=4cm, bottom=4cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{color}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+\usepackage{graphicx}
+\usepackage[square,sort,comma,numbers]{natbib}
+\usepackage{booktabs}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usepackage{tabularx}
+\usepackage{microtype}
+\setlength{\emergencystretch}{2em}
+\graphicspath{{images/}}
+
+% Confirm the following cover fields with the project team before submission.
+\newcommand{\projecttitle}{Financial Fraud Detection and Risk Scoring}
+\newcommand{\projectauthors}{B211202551 -- Ukbe Taha \c{S}ahinkaya\\ B221202061 -- T\"urkbey Yoz\c{c}u\\ B221202063 -- Yi\u{g}it \c{S}eker}
+\newcommand{\projectsupervisor}{Prof.~Dr.~Devrim AKG\"UN}
+\newcommand{\projectsemester}{2026--2027 Fall Semester}
+
+
+
+\begin{document}
+\hypersetup{pageanchor=false}
+
+% BEGIN TITLE PAGE-----------------------------------------------------------------------
+\begin{titlepage}
+\begin{center}
+\large{\textbf{T.C. \\
+SAKARYA UNIVERSITY\\
+FACULTY OF COMPUTER AND INFORMATION SCIENCES}}\\
+
+\vfill
+\LARGE{\textbf{SWE401 - Design Project}}\\
+\vfill
+{\LARGE\bfseries\projecttitle\par}
+\vspace{0.5cm} 
+
+\large{\textbf{\projectauthors}} \\
+
+\vspace{0.5cm}
+  
+\large{\textbf{Department: Software Engineering}}\\
+\large{\textbf{Supervisor: \projectsupervisor}}\\
+\vfill
+\large{\textbf{\projectsemester}}
+\end{center}
+\end{titlepage}
+% END TITLE PAGE-----------------------------------------------------------------------
+\hypersetup{pageanchor=true}
+\pagenumbering{roman}
+
+\input{sections/preface}
+\clearpage
+
+\tableofcontents
+\newpage
+\listoffigures
+\newpage
+\listoftables
+\newpage
+
+\input{sections/abstract}
+
+
+\newpage
+\pagenumbering{arabic}
+\input{sections/1_introduction}
+\input{sections/2_background_study}
+\input{sections/3_motivation}
+\input{sections/4_proposed_model}
+\input{sections/5_experiments}
+\input{sections/6_conclusion}
+
+\clearpage
+\bibliographystyle{ieeetr}
+\bibliography{references}
+
+
+
+\end{document}

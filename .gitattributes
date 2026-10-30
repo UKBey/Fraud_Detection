@@ -1,3 +1,4 @@
 # Raw datasets exceed GitHub's regular Git file size limit.
 /fraud_data.csv filter=lfs diff=lfs merge=lfs -text
 /datasets/ieee_cis/*.csv filter=lfs diff=lfs merge=lfs -text
+/datasets/eliptic/*.csv filter=lfs diff=lfs merge=lfs -text

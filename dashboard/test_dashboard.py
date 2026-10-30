@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, MagicMock
 from urllib.error import HTTPError
@@ -22,7 +23,143 @@ from analysis import analyze
 
 
 class DashboardTest(unittest.TestCase):
+    def test_common_risk_algorithm_is_available_for_each_dataset(self):
+        import train_risk_algorithm
+        for dataset in ("paysim", "ieee_cis", "elliptic", "elliptic_pre"):
+            self.assertEqual(server.validate({"model": "risk_rules", "dataset": dataset}), ("risk_rules", {"device": "cpu"}))
+        for threshold in (0.73, -0.1, 1.1, True, float('nan'), "0.5"):
+            with self.assertRaises(ValueError):
+                server.validate({"model": "risk_rules", "dataset": "paysim", "parameters": {"threshold": threshold}})
+        with self.assertRaises(ValueError):
+            server.validate({"model": "risk_rules", "dataset": "paysim", "parameters": {"device": "cuda"}})
+        with tempfile.TemporaryDirectory() as temp, patch.object(train_risk_algorithm, "train") as train:
+            dashboard_worker.execute(Path(temp), {"model": "risk_rules", "dataset": "elliptic_pre", "parameters": {"device": "cpu"}})
+            train.assert_called_once_with(Path(temp) / "artifacts", "elliptic_pre", threshold=None)
+
+    def test_elliptic_worker_forwards_split(self):
+        import train_elliptic
+        with tempfile.TemporaryDirectory() as temp, patch.object(train_elliptic, "train") as train:
+            dashboard_worker.execute(Path(temp), {"model": "elliptic_xgboost", "dataset": "elliptic_pre", "parameters": {}})
+            train.assert_called_once_with(Path(temp) / "artifacts", {}, "elliptic_xgboost", dataset="elliptic_pre")
+
+    @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("numpy", "pandas", "sklearn", "lightgbm")), "LightGBM dependencies not installed")
+    def test_ieee_extended_model(self):
+        import train_ieee_extended
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with (root / "train_transaction.csv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["TransactionID", "TransactionDT", "TransactionAmt", "ProductCD", "card1", "V1", "isFraud"])
+                for i in range(300):
+                    writer.writerow([i, i // 2, 10 + 40 * (i % 5 == 0), "W", i % 7, i % 4, int(i % 5 == 0)])
+            with (root / "train_identity.csv").open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["TransactionID", "DeviceInfo", "id_01"])
+                for i in reversed(range(0, 300, 2)):
+                    writer.writerow([i, "unseen" if i >= 255 else "device", i % 3])
+            model, params = server.validate({"dataset": "ieee_cis", "model": "ieee_lightgbm_extended", "parameters": {"rounds": 4, "early_stopping": 2, "max_depth": 2}})
+            out = root / "out"
+            metrics = json.loads(train_ieee_extended.train(out, params, root).read_text(encoding="utf-8"))
+            config = json.loads((out / "ieee_config.json").read_text(encoding="utf-8"))
+            self.assertTrue({"V1", "DeviceInfo", "id_01", "card_previous_count"}.issubset(config["features"]))
+            self.assertNotIn("TransactionID", config["features"])
+            self.assertNotIn("unseen", config["categorical_train_values"]["DeviceInfo"])
+            self.assertLess(config["splits"]["train"]["last_time"], config["splits"]["validation"]["first_time"])
+            actual = analyze(out / "test_predictions.csv", metrics["frozen_validation_threshold"])
+            self.assertEqual((actual["tp"], actual["fp"], actual["fn"]), (metrics["true_positives"], metrics["false_positives"], metrics["false_negatives"]))
+            self.assertTrue((out / server.ARTIFACTS[model][3]).exists())
+
+    @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("numpy", "pandas", "sklearn", "catboost", "lightgbm")), "Boosting dependencies not installed")
+    def test_paysim_additional_models(self):
+        import train_paysim_models
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            splits = root / "time_splits"
+            splits.mkdir()
+            fields = ["step", "type", "amount", "oldbalanceOrg", "newbalanceOrig", "oldbalanceDest", "newbalanceDest", "isFraud"]
+            for split, start, count in (("train", 0, 160), ("validation", 160, 60), ("test", 220, 60)):
+                with (splits / f"{split}.csv").open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(fields)
+                    for i in range(start, start + count):
+                        fraud = int(i % 5 == 0)
+                        writer.writerow([i, "TRANSFER" if fraud else "PAYMENT", 10 + fraud * 40, 100, 50, 0, 50, fraud])
+            for model in ("paysim_logistic", "paysim_forest", "paysim_catboost", "paysim_lightgbm"):
+                _, params = server.validate({"dataset": "paysim", "model": model, "parameters": {"max_iter": 100, "trees": 4, "rounds": 4, "early_stopping": 2, "max_depth": 2}})
+                run = root / model
+                run.mkdir()
+                with patch.object(train_paysim_models, "ROOT", root):
+                    metric_path = dashboard_worker.execute(run, {"model": model, "parameters": params})
+                out = run / "artifacts"
+                metrics = json.loads(metric_path.read_text(encoding="utf-8"))
+                self.assertEqual(metrics["test_rows"], 60)
+                self.assertFalse(metrics["threshold_was_optimized_on_test"])
+                self.assertTrue((out / server.ARTIFACTS[model][3]).is_file())
+                with __import__("numpy").load(out / "test_probabilities.npz") as predictions:
+                    self.assertEqual(len(predictions["probabilities"]), 60)
+                with patch.object(dashboard_worker, "ROOT", root):
+                    dashboard_worker.save_predictions(run, model, metrics)
+                actual = analyze(out / "test_predictions.csv", metrics["frozen_validation_threshold"])
+                self.assertEqual((actual["tp"], actual["fp"], actual["fn"]), (metrics["true_positives"], metrics["false_positives"], metrics["false_negatives"]))
+                self.assertEqual(server.validate({"dataset": "paysim", "model": model})[0], model)
+                with self.assertRaises(ValueError):
+                    server.validate({"dataset": "ieee_cis", "model": model})
+
+    def test_multiple_jobs_can_start_independently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            processes = [MagicMock(), MagicMock()]
+            for process in processes:
+                process.poll.return_value = None
+            payload = {"model": "full", "dataset": "paysim", "parameters": {}}
+            with patch.object(server, "RUNS", Path(temp)), patch.object(server, "PROCESSES", {}), \
+                 patch.object(server, "find_model_python", return_value=Path(sys.executable)), \
+                 patch.object(server.subprocess, "Popen", side_effect=processes), \
+                 patch.object(server.threading, "Thread"):
+                first = server.start_job(payload)
+                second = server.start_job(payload)
+                self.assertNotEqual(first["id"], second["id"])
+                self.assertIs(server.PROCESSES[first["id"]], processes[0])
+                self.assertIs(server.PROCESSES[second["id"]], processes[1])
+                self.assertTrue((Path(temp) / first["id"] / "run.json").exists())
+                self.assertTrue((Path(temp) / second["id"] / "run.json").exists())
+
+    @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("numpy", "pandas", "sklearn", "catboost", "lightgbm")), "IEEE boosting dependencies not installed")
+    def test_ieee_boosting_models(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "train_transaction.csv"
+            with source.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["TransactionID", "TransactionDT", "TransactionAmt", "ProductCD", "card1", "isFraud"])
+                for i in range(300):
+                    writer.writerow([i, i // 2, 10 + (i % 5 == 0) * 50, "unseen" if i >= 255 else "W", i % 7, int(i % 5 == 0)])
+            for model in ("ieee_catboost", "ieee_lightgbm"):
+                _, params = server.validate({"dataset": "ieee_cis", "model": model, "parameters": {"rounds": 4, "early_stopping": 2, "max_depth": 2}})
+                out = root / model
+                metrics = json.loads(train_ieee_cis.train(out, params, source, model).read_text(encoding="utf-8"))
+                config = json.loads((out / "ieee_config.json").read_text(encoding="utf-8"))
+                self.assertLess(config["splits"]["train"]["last_time"], config["splits"]["validation"]["first_time"])
+                self.assertNotIn("unseen", config["categorical_train_values"]["ProductCD"])
+                actual = analyze(out / "test_predictions.csv", metrics["frozen_validation_threshold"])
+                self.assertEqual((actual["tp"], actual["fp"], actual["fn"]), (metrics["true_positives"], metrics["false_positives"], metrics["false_negatives"]))
+                self.assertTrue((out / server.ARTIFACTS[model][3]).is_file())
+
+    def test_python_falls_back_from_incomplete_venv(self):
+        incomplete = ROOT / ".venv-graphsage-runall" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        if not incomplete.is_file():
+            self.skipTest("GraphSAGE virtual environment is not installed")
+        base = Path(sys.base_prefix) / ("python.exe" if sys.platform == "win32" else "bin/python3")
+        def check(arguments, **kwargs):
+            return SimpleNamespace(returncode=1 if Path(arguments[0]) == incomplete else 0)
+        with patch.object(sys, "executable", str(incomplete)), patch.object(server.subprocess, "run", side_effect=check):
+            self.assertEqual(server.find_model_python(), base)
+
     def test_parameters_reject_untrusted_values(self):
+        for model in ("elliptic_logistic", "elliptic_forest", "elliptic_xgboost", "elliptic_graph_xgboost", "elliptic_catboost", "elliptic_lightgbm", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat"):
+            self.assertEqual(server.validate({"model": model, "dataset": "elliptic"})[0], model)
+            self.assertEqual(server.validate({"model": model, "dataset": "elliptic_pre"})[0], model)
+            with self.assertRaises(ValueError):
+                server.validate({"model": model, "dataset": "paysim"})
         with self.assertRaises(ValueError):
             server.validate({"model": "full", "dataset": "../../data"})
         with self.assertRaises(ValueError):
@@ -50,6 +187,12 @@ class DashboardTest(unittest.TestCase):
             base = f"http://127.0.0.1:{http.server_port}"
             session = json.load(urlopen(base + "/api/session"))
             self.assertTrue(session["models"])
+            with patch("data_profiles.profile", return_value={"splits": [{"split": "test"}], "timeline": []}) as get_profile:
+                result = json.load(urlopen(base + "/api/data?dataset=elliptic_pre"))
+                self.assertEqual(result["splits"][0]["split"], "test")
+                get_profile.assert_called_once_with(server.ROOT, "elliptic_pre")
+            with tempfile.TemporaryDirectory() as empty, patch.object(server, "ROOT", Path(empty)):
+                self.assertEqual(json.load(urlopen(base + "/api/data")), {"splits": [], "timeline": []})
             request = Request(base + "/api/runs", data=b"{}", headers={"Content-Type": "application/json", "Origin": "http://evil.test", "X-Dashboard-Token": session["token"]})
             with self.assertRaises(HTTPError) as context:
                 urlopen(request)

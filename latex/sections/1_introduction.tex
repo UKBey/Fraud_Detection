@@ -1,0 +1,51 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Financial transaction monitoring requires decisions under class imbalance and
+uncertainty. A detector must identify suspicious activity while limiting the
+number of legitimate transactions sent for investigation. A high aggregate
+accuracy can conceal poor minority-class detection. Precision, recall, F1 and
+precision--recall analysis provide complementary views of these
+errors~\cite{saito2015precision}.
+
+This project addresses the software design problem of comparing fraud detection
+approaches across different data representations. PAYSim contains simulated
+mobile-money transactions; IEEE-CIS contains anonymized e-commerce transaction
+and identity information; Elliptic represents Bitcoin transactions and payment
+flows~\cite{lopez2016paysim,ieeecis2019,weber2019elliptic}. Their labels,
+identifiers, time units and relational information are not interchangeable.
+Consequently, a comparison platform must adapt each dataset explicitly rather
+than assume that a single column schema or graph definition fits all cases.
+
+\subsection{Problem definition and objectives}
+The system receives labeled historical data, constructs chronological training,
+validation and test partitions, and evaluates a detector on the designated test
+period. The positive class denotes fraud in PAYSim and IEEE-CIS, and illicit
+activity among labeled transactions in Elliptic. These targets do not describe
+identical real-world behavior.
+
+The objectives are to implement a common numerical risk scoring interface,
+compare it with tabular and graph-based baselines, retain experiment parameters
+and artifacts, and expose evaluation through a local dashboard. Established
+models provide reference points, while the common algorithm provides an
+inspectable method whose scoring procedure is shared across datasets.
+
+\subsection{Scope, questions and current findings}
+The work considers offline experiments. It asks whether a shared scoring
+procedure can be reused through dataset adapters, how its errors compare with
+existing models on the same test periods, and how performance changes under a
+temporal regime shift. Real-time blocking, production banking integration and
+classification of newly uploaded unlabeled files are outside the implemented
+scope.
+
+The current risk algorithm achieved F1 values of 0.5713, 0.2949 and 0.8576 on
+PAYSim, IEEE-CIS and pre-change Elliptic, respectively. Its F1 fell to 0.0085
+after the Elliptic change point. These development results motivate careful
+analysis of feature access and temporal robustness rather than a claim that
+one method is best for every dataset.
+
+Section~\ref{sec:background_study} introduces the data and methods.
+Sections~\ref{sec:motivation} and~\ref{sec:objectives} describe requirements and
+the implemented design. Section~\ref{sec:experiments} presents recorded results
+and limitations, followed by the conclusion in Section~\ref{sec:conclusion}.
+\clearpage

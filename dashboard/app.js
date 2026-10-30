@@ -1,4 +1,4 @@
-const state = { token: '', models: [], datasets: [], runs: [], selected: null, detailId: null, analysis: null, splits: [], timeline: [] };
+const state = { token: '', models: [], datasets: [], runs: [], selected: null, detailId: null, analysis: null, splits: [], timeline: [], starting: false };
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number = value => value != null && Number.isFinite(Number(value)) ? new Intl.NumberFormat('tr-TR').format(Number(value)) : '—';
@@ -21,23 +21,24 @@ function screen() {
   document.querySelectorAll('.screen').forEach(item => item.classList.toggle('active', item === target));
   document.querySelectorAll('.nav-link').forEach(item => item.classList.toggle('active', item.dataset.screen === target.id));
   $('screen-title').textContent = ({overview:'Genel bakış',models:'Sonuç geçmişi',train:'Eğitim merkezi',data:'Veri ve sinyaller'})[target.id];
+  if (target.id === 'data' && !dataLoaded) { dataLoaded = true; loadData(); }
 }
 
-function completedLatest() {
+function completedLatest(dataset) {
   const latest = new Map();
-  state.runs.filter(r => r.status === 'completed' && r.metrics && r.dataset === $('overview-dataset').value).sort((a,b) => (b.finished_at || '').localeCompare(a.finished_at || '')).forEach(r => { if (!latest.has(r.model)) latest.set(r.model, r); });
+  state.runs.filter(r => r.status === 'completed' && r.metrics && r.dataset === dataset).sort((a,b) => (Date.parse(b.finished_at) || 0) - (Date.parse(a.finished_at) || 0)).forEach(r => { if (!latest.has(r.model)) latest.set(r.model, r); });
   return [...latest.values()].sort((a,b) => b.metrics.f1_score - a.metrics.f1_score);
 }
 
 function renderOverview() {
-  const latest = completedLatest();
+  const latest = completedLatest($('overview-dataset').value);
   const best = latest[0];
   $('best-model').textContent = best ? best.model_name : 'Sonuç bulunamadı';
   $('best-f1').textContent = best ? pct(best.metrics.f1_score) : '—';
   const metrics = best?.metrics || {};
   $('overview-metrics').innerHTML = [
-    ['Test işlemi', number(metrics.test_rows), 'Temporal holdout'],
-    ['Fraud vakası', number(metrics.test_fraud_rows), metrics.test_rows ? `${pct(metrics.test_fraud_rows / metrics.test_rows)} fraud oranı` : '—'],
+    ['Test işlemi', number(metrics.test_rows), $('overview-dataset').value.startsWith('elliptic') ? 'Yalnızca etiketli işlemler' : 'Temporal holdout'],
+    [$('overview-dataset').value.startsWith('elliptic') ? 'Yasa dışı işlem' : 'Fraud vakası', number(metrics.test_fraud_rows), metrics.test_rows ? `${pct(metrics.test_fraud_rows / metrics.test_rows)} etiketli örnek oranı` : '—'],
     ['PR-AUC', best ? pct(metrics.pr_auc_average_precision) : '—', best?.model_name || '—'],
     ['Kaydedilmiş çalışma', number(state.runs.filter(r => r.dataset === $('overview-dataset').value).length), `${state.runs.filter(r => r.dataset === $('overview-dataset').value && !r.legacy && r.status === 'completed').length} yeni eğitim`]
   ].map(([label,value,detail]) => `<article class="metric"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></article>`).join('');
@@ -47,24 +48,58 @@ function renderOverview() {
 }
 
 function renderModels() {
-  $('model-table').innerHTML = completedLatest().map((run,index) => `<tr class="${index === 0 ? 'best' : ''}"><td>${esc(run.model_name)}</td><td>${date(run.finished_at)}${run.legacy ? '<small class="muted-block">Dosya tarihi</small>' : ''}</td><td>${pct(run.metrics.precision)}</td><td>${pct(run.metrics.recall)}</td><td>${pct(run.metrics.f1_score)}</td><td>${pct(run.metrics.pr_auc_average_precision)}</td><td>${number(run.metrics.false_positives)}</td><td>${number(run.metrics.false_negatives)}</td></tr>`).join('');
+  $('model-table').innerHTML = completedLatest($('scorecard-dataset').value).map((run,index) => `<tr class="${index === 0 ? 'best' : ''}"><td>${esc(run.model_name)}</td><td>${date(run.finished_at)}${run.legacy ? '<small class="muted-block">Dosya tarihi</small>' : ''}</td><td>${pct(run.metrics.precision)}</td><td>${pct(run.metrics.recall)}</td><td>${pct(run.metrics.f1_score)}</td><td>${pct(run.metrics.pr_auc_average_precision)}</td><td>${number(run.metrics.false_positives)}</td><td>${number(run.metrics.false_negatives)}</td></tr>`).join('') || '<tr><td colspan="8">Bu veri kümesi için tamamlanmış sonuç yok.</td></tr>';
   const model = $('history-model').value, status = $('history-status').value;
   const filtered = state.runs.filter(run => (model === 'all' || run.model === model) && (status === 'all' || run.status === status));
   $('history-table').innerHTML = filtered.length ? filtered.map(run => `<tr><td>${esc(run.model_name)}<small class="muted-block">${esc(run.dataset)} · ${run.legacy ? 'Mevcut dosya' : esc(run.id)}</small></td><td>${date(run.finished_at || run.started_at || run.created_at)}${run.legacy ? '<small class="muted-block">Dosya tarihi</small>' : ''}</td><td><span class="status-pill ${esc(run.status)}">${esc(statuses[run.status] || run.status)}</span></td><td>${pct(run.metrics?.f1_score)}</td><td>${pct(run.metrics?.pr_auc_average_precision)}</td><td><button class="link-button" data-run="${esc(run.id)}">Detay</button></td></tr>`).join('') : '<tr><td colspan="6">Bu filtreyle sonuç bulunamadı.</td></tr>';
   document.querySelectorAll('[data-run]').forEach(button => button.addEventListener('click', () => { showDetail(button.dataset.run); }));
+  syncThresholdLab();
   updateCompare();
+}
+
+let labRunId = '', labRequest = 0, labTimer;
+function syncThresholdLab() {
+  const select = $('live-threshold-run'), dataset = $('scorecard-dataset').value;
+  const runs = state.runs.filter(run => run.dataset === dataset && run.status === 'completed' && run.metrics && !run.legacy);
+  const previous = select.value;
+  const options = runs.map(run => `<option value="${esc(run.id)}">${esc(run.model_name)} · ${date(run.finished_at)}</option>`).join('');
+  if (select.innerHTML !== options) select.innerHTML = options;
+  const selected = runs.find(run => run.id === previous) || runs.find(run => run.model === 'risk_rules') || runs[0];
+  select.value = selected?.id || '';
+  $('live-threshold').disabled = !selected;
+  if (!selected) {
+    labRequest++; labRunId = ''; $('live-threshold-value').value = '—';
+    $('live-threshold-result').innerHTML = '<p class="field-note">Bu veri kümesinde kayıtlı tahmini olan yeni çalışma bulunamadı.</p>';
+  } else if (labRunId !== selected.id) {
+    labRunId = selected.id;
+    $('live-threshold').value = selected.metrics.decision_threshold ?? selected.metrics.frozen_validation_threshold ?? 0.5;
+    updateThresholdLab();
+  }
+}
+
+async function updateThresholdLab() {
+  const id = $('live-threshold-run').value, threshold = Number($('live-threshold').value), request = ++labRequest;
+  if (!id) return;
+  $('live-threshold-value').value = threshold.toFixed(6);
+  $('live-threshold-result').innerHTML = '<p class="field-note">Hesaplanıyor...</p>';
+  try {
+    const data = await api(`/api/analysis?${new URLSearchParams({id, threshold})}`);
+    if (request !== labRequest) return;
+    const run = state.runs.find(item => item.id === id);
+    $('live-threshold-result').innerHTML = `<div class="analysis-summary">${[['Precision',pct(data.precision)],['Recall',pct(data.recall)],['F1',pct(data.f1)],['Yanlış alarm',number(data.fp)],['Kaçırılan',number(data.fn)],['PR-AUC · sabit',pct(run?.metrics?.pr_auc_average_precision)]].map(([label,value]) => `<span>${label}<b>${value}</b></span>`).join('')}</div>${run?.model === 'risk_rules' ? '<p class="field-note">Algoritmanın skoru göreli risktir; kalibre edilmiş fraud olasılığı değildir.</p>' : ''}`;
+  } catch (error) { if (request === labRequest) $('live-threshold-result').textContent = error.message; }
 }
 
 function updateCompare() {
   const runs = state.runs.filter(run => run.status === 'completed' && run.metrics);
   for (const [id, fallback] of [['compare-a', 0], ['compare-b', 1]]) {
     const select = $(id), previous = select.value;
-    const options = runs.map(run => `<option value="${esc(run.id)}">${esc(run.model_name)} · ${date(run.finished_at)}</option>`).join('');
+    const options = runs.map(run => `<option value="${esc(run.id)}">${esc(run.model_name)} · ${esc(state.datasets.find(d => d.id === run.dataset)?.name || run.dataset)} · ${date(run.finished_at)}</option>`).join('');
     if (select.innerHTML !== options) { select.innerHTML = options; select.value = runs.some(run => run.id === previous) ? previous : (runs[fallback]?.id || runs[0]?.id || ''); }
   }
   const a = runs.find(run => run.id === $('compare-a').value), b = runs.find(run => run.id === $('compare-b').value);
   if (!a || !b) { $('compare-table').innerHTML = '<p>Karşılaştırma için sonuç bekleniyor.</p>'; return; }
-  if (a.dataset !== b.dataset) { $('compare-table').innerHTML = '<p>Farklı veri kümelerinin metrikleri doğrudan karşılaştırılamaz. Aynı veri kümesinden iki çalışma seçin.</p>'; return; }
+  if (a.dataset !== b.dataset) { $('compare-table').innerHTML = '<p>Farklı veri kümelerinin veya farklı test dönemlerinin metrikleri doğrudan karşılaştırılamaz. Aynı seçeneğe ait iki çalışma seçin.</p>'; return; }
   const metrics = [['Precision','precision',true],['Recall','recall',true],['F1','f1_score',true],['PR-AUC','pr_auc_average_precision',true],['ROC-AUC','roc_auc',true],['Yanlış alarm','false_positives',false],['Kaçırılan fraud','false_negatives',false]];
   $('compare-table').innerHTML = `<table><thead><tr><th>Metrik</th><th>${esc(a.model_name)}</th><th>${esc(b.model_name)}</th><th>Fark (B - A)</th></tr></thead><tbody>${metrics.map(([label,key,ratio]) => {const av=a.metrics[key], bv=b.metrics[key]; const difference = Number.isFinite(av) && Number.isFinite(bv) ? (ratio ? `${((bv-av)*100).toFixed(1)} puan` : number(bv-av)) : '—'; return `<tr><td>${label}</td><td>${ratio?pct(av):number(av)}</td><td>${ratio?pct(bv):number(bv)}</td><td>${difference}</td></tr>`;}).join('')}</tbody></table>`;
 }
@@ -96,11 +131,12 @@ async function showDetail(id) {
     const run = data.run, m = run.metrics || {};
     $('detail-title').textContent = `${run.model_name} · ${date(run.finished_at || run.started_at || run.created_at)}`;
     const max = Math.max(0,...data.importance.map(item=>Number(item.gain)));
-    const importance = data.importance.length ? data.importance.map(item=>`<div class="rank-item"><span>${esc(item.feature)}</span><b>${Number(item.gain).toFixed(3)}</b><i><em style="width:${max ? Number(item.gain)/max*100 : 0}%;background:#39e6c3"></em></i></div>`).join('') : '<p class="field-note">Bu çalışma için global özellik önemi mevcut değil. GraphSAGE için XGBoost gain değeri kullanılamaz.</p>';
-    const importanceLabel = ({gain:'XGBoost gain',impurity:'Random Forest impurity azalması',absolute_standardized_coefficient:'Standartlaştırılmış katsayı mutlak değeri'})[data.importance_kind] || 'Model özeti';
+    const importance = data.importance.length ? data.importance.map(item=>`<div class="rank-item"><span>${esc(item.feature)}</span><b>${Number(item.gain).toFixed(3)}</b><i><em style="width:${max ? Number(item.gain)/max*100 : 0}%;background:#39e6c3"></em></i></div>`).join('') : '<p class="field-note">Bu çalışma için global özellik önemi mevcut değil.</p>';
+    const importanceLabel = ({gain:'XGBoost gain',impurity:'Random Forest impurity azalması',absolute_standardized_coefficient:'Standartlaştırılmış katsayı mutlak değeri',catboost:'CatBoost özellik önemi',lightgbm_gain:'LightGBM gain'})[data.importance_kind] || 'Model özeti';
     $('detail-body').innerHTML = `<div class="detail-top"><p>${esc(run.legacy?'Önceki sonuç · gösterilen tarih dosya değiştirilme tarihidir.':`Başlangıç: ${date(run.started_at)} · Bitiş: ${date(run.finished_at)}`)}</p><p>Veri: ${esc(run.dataset)} · Durum: ${esc(statuses[run.status]||run.status)}</p><p>Seçilen parametreler: ${esc(run.parameters ? JSON.stringify(run.parameters) : 'Kayıtlı değil')}</p><details><summary>Kaydedilmiş model yapılandırması</summary><pre class="configuration">${esc(JSON.stringify(data.configuration || {},null,2))}</pre></details>${!run.legacy?`<button class="link-button" data-open-log="${esc(run.id)}">Eğitim logunu aç →</button>`:''}</div><div class="detail-columns">${metricTable('Validation',data.validation)}${metricTable('Test',run.metrics)}</div><div class="detail-columns"><div><h4>Test confusion matrix</h4><div class="matrix-grid"><span>Gerçek / Tahmin</span><span>Normal</span><span>Fraud</span><span>Normal</span><b>${number(m.true_negatives)}</b><b>${number(m.false_positives)}</b><span>Fraud</span><b>${number(m.false_negatives)}</b><b>${number(m.true_positives)}</b></div></div><div><h4>Eğitim geçmişi</h4>${historyChart(data.history)}</div></div><div><h4>Özellik önemi <small>(${esc(importanceLabel)}, ilk 20)</small></h4>${run.model==='graphsage'?'<p class="field-note">GraphSAGE, düğümler için sabit giriş kullanır; işlem özellikleri ve geçmiş graph komşuluklarıyla öğrenir. Aşağıda XGBoost gain değerleri yerine gerçek test tahminlerinin hata dağılımı incelenebilir.</p>':'<p class="field-note">Bu küresel model özetidir; tek bir işlemin karar gerekçesi değildir. Farklı yöntemlerin önem değerleri doğrudan karşılaştırılamaz.</p>'}<div class="importance-list">${importance}</div></div>`;
     $('detail-body').querySelector('[data-open-log]')?.addEventListener('click', () => { state.selected = id; location.hash='train'; renderJob(); });
-    const threshold = Number(m.frozen_validation_threshold ?? data.validation?.decision_threshold ?? 0.5);
+    if (run.model === 'risk_rules') $('detail-body').insertAdjacentHTML('afterbegin', `<p class="field-note">Bu çalışma göreli risk skoru kullanır; skor kalibre edilmiş fraud olasılığı değildir. Eşik: ${m.threshold_source === 'manual' ? 'elle belirlendi' : 'doğrulamada seçildi'}.</p>`);
+    const threshold = Number(m.decision_threshold ?? m.frozen_validation_threshold ?? data.validation?.decision_threshold ?? 0.5);
     $('analysis-threshold').value = Math.max(0,Math.min(1,threshold));
     $('analysis-threshold-value').value = Number($('analysis-threshold').value).toFixed(6);
     if (data.predictions_available) await updateAnalysis();
@@ -127,9 +163,36 @@ function renderAnalysis() {
 }
 
 function renderData() {
-  $('split-cards').innerHTML = state.splits.length ? state.splits.map(row => `<article class="metric"><span>${esc(row.split)}</span><strong>${number(row.transaction_count)}</strong><small>${number(row.fraud_count)} fraud · ${esc(row.fraud_rate_percent)}% oran</small></article>`).join('') : '<p>PAYSim zaman ayrımları henüz oluşturulmadı: python scripts/split_dataset_by_time.py</p>';
-  const rows = state.timeline.slice(0,60); const max = Math.max(1,...rows.map(row => Number(row.fraud_count)));
-  $('timeline-chart').innerHTML = rows.length ? rows.map(row => `<i class="timeline-bar" title="Adım ${esc(row.step)}: ${esc(row.fraud_count)} fraud" style="height:${Math.max(2,Number(row.fraud_count)/max*100)}%"></i>`).join('') : '<p>Fraud zaman raporu henüz oluşturulmadı.</p>';
+  const dataset = $('data-dataset').value, elliptic = dataset.startsWith('elliptic');
+  const descriptions = {
+    paysim:['Full ve diğer bakiye kullanan modeller: işlem öncesi ve sonrası bakiye.', 'No-balance, Behavioral ve Graph: farklı işlem ve geçmiş ilişki alanları.', 'Ortak risk algoritması: tutar, işlem türü ve göndericinin işlem öncesi bakiyesi.'],
+    ieee_cis:['İşlem, kart ve e-posta alanları; genişletilmiş model ayrıca V ve identity alanları.', 'Graph modelleri kart ve cihaz/alan adı göstergelerinden ilişkiler kurar.', 'Ortak risk algoritması: işlem türü, sayısal tutar, mesafe, C ve D alanları.'],
+    elliptic:['Yalnızca etiketli işlemler fraud oranı hesabına katılır; etiketsizler ayrı gösterilir.', '93 yerel özellik kullanılır. Graph modelleri aynı dönemin tamamlanmış grafiğini kullanır.', 'Ortak risk algoritması graph bağlantılarını kullanmaz.']
+  };
+  $('dataset-features').innerHTML = descriptions[elliptic ? 'elliptic' : dataset].map(text => `<li><span>✓</span>${esc(text)}</li>`).join('');
+  $('split-cards').innerHTML = state.splits.length ? state.splits.map(row => `<article class="metric"><span>${esc(row.split)}</span><strong>${number(row.transaction_count)}</strong><small>${number(row.fraud_count)} ${elliptic ? 'yasa dışı' : 'fraud'} · ${row.fraud_rate_percent == null ? '—' : `${esc(row.fraud_rate_percent)}%`} ${elliptic ? 'etiketlilerde' : 'oran'}${row.unknown_count ? ` · ${number(row.unknown_count)} etiketsiz` : ''}</small></article>`).join('') : '<p>Bu veri kümesinin ayrım bilgisi bulunamadı.</p>';
+  let rows = state.timeline;
+  if (dataset === 'paysim') {
+    const buckets = new Map();
+    for (const row of rows) { const step = Math.floor(Number(row.step) / 24) * 24; buckets.set(step, (buckets.get(step) || 0) + Number(row.fraud_count)); }
+    rows = [...buckets].map(([step, fraud_count]) => ({step, fraud_count}));
+  }
+  $('timeline-label').textContent = dataset === 'ieee_cis' ? 'Göreli gün' : dataset === 'paysim' ? '24 adımlık aralıklar' : 'Zaman adımı';
+  $('timeline-note').textContent = elliptic ? 'Grafik yalnızca etiketli yasa dışı işlemleri sayar. Etiketsiz işlemler normal sayılmaz.' : dataset === 'ieee_cis' ? 'Günler başlangıcı bilinmeyen TransactionDT değerinden hesaplanır; takvim tarihi değildir.' : 'Her çubuk 24 zaman adımındaki fraud sayısını toplar.';
+  const max = Math.max(1,...rows.map(row => Number(row.fraud_count)));
+  $('timeline-chart').innerHTML = rows.length ? rows.map(row => `<i class="timeline-bar" title="${esc(row.step)}: ${number(row.fraud_count)} ${elliptic ? 'yasa dışı' : 'fraud'}" style="height:${Number(row.fraud_count) ? Math.max(2,Number(row.fraud_count)/max*100) : 0}%;${Number(row.fraud_count) ? '' : 'min-height:0'}"></i>`).join('') : '<p>Bu veri kümesi için zaman bilgisi bulunamadı.</p>';
+}
+
+let dataRequest = 0;
+let dataLoaded = false;
+async function loadData() {
+  const request = ++dataRequest, dataset = $('data-dataset').value;
+  $('split-cards').innerHTML = '<p>Veri dağılımı yükleniyor...</p>';
+  try {
+    const data = await api(`/api/data?dataset=${encodeURIComponent(dataset)}`);
+    if (request !== dataRequest) return;
+    state.splits = data.splits; state.timeline = data.timeline; renderData();
+  } catch (error) { if (request === dataRequest) $('split-cards').textContent = error.message; }
 }
 
 const parameterHelp = {
@@ -177,29 +240,43 @@ function setupHelp() {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeOthers(null); });
 }
 function updateFields() {
-  const model = $('model-select').value, sage = model === 'graphsage', cpuOnly = ['ieee_logistic','ieee_forest'].includes(model);
+  const model = $('model-select').value, rules = model === 'risk_rules', ellipticGnn = ['elliptic_graphsage','elliptic_gcn','elliptic_gat'].includes(model), sage = ['graphsage','ieee_graphsage'].includes(model) || ellipticGnn, logistic = ['ieee_logistic','paysim_logistic','elliptic_logistic'].includes(model), forest = ['ieee_forest','paysim_forest','elliptic_forest'].includes(model), cpuOnly = rules || logistic || forest || ['ieee_catboost','ieee_lightgbm','ieee_lightgbm_extended','paysim_catboost','paysim_lightgbm','elliptic_catboost','elliptic_lightgbm'].includes(model);
   $('device').innerHTML = (sage ? '<option value="auto">Otomatik</option>' : '') + '<option value="cpu">CPU</option>' + (cpuOnly ? '' : '<option value="cuda">CUDA / GPU</option>');
-  $('parameter-fields').innerHTML = sage ? input('epochs','Epoch',10,1,100)+input('batch_size','Batch size',512,16,4096)+input('hidden_dim','Hidden dimension',64,8,512) : model === 'ieee_logistic' ? input('max_iter','Max iterations',300,1,5000) : model === 'ieee_forest' ? input('trees','Ağaç sayısı',100,1,500)+input('max_depth','Max depth',12,1,30)+input('min_samples_leaf','Min samples leaf',5,1,1000) : input('rounds','Boosting rounds',1500,1,10000)+input('early_stopping','Early stopping',100,1,1000)+input('max_depth','Max depth',6,1,20)+input('learning_rate','Learning rate',0.05,0.001,1,0.001);
+  $('parameter-fields').innerHTML = rules ? '' : sage ? input('epochs','Epoch',10,1,100)+(ellipticGnn ? '' : input('batch_size','Batch size',512,16,4096))+input('hidden_dim','Hidden dimension',64,8,512) : logistic ? input('max_iter','Max iterations',300,1,5000) : forest ? input('trees','Ağaç sayısı',100,1,500)+input('max_depth','Max depth',12,1,30)+input('min_samples_leaf','Min samples leaf',5,1,1000) : input('rounds','Boosting rounds',1500,1,10000)+input('early_stopping','Early stopping',100,1,1000)+input('max_depth','Max depth',6,1,20)+input('learning_rate','Learning rate',0.05,0.001,1,0.001);
   const notes = {full:'Ham işlem ve bakiye alanları; time_splits.',no_balance:'Bakiye içermeyen işlem alanları; time_splits.',behavioral:'Önceden hazırlanmış behavioral_features.',graph:'Hizalanmış behavioral_features ve graph_features.',graphsage:'Önceden hazırlanmış graphsage_data; izole GNN ortamı gerekir.',ieee_xgboost:'IEEE-CIS işlem ve kart özellikleri; zamansal holdout.',ieee_logistic:'Dengeli lojistik regresyon; eksik değer ve ölçekleme yalnızca eğitim verisinde öğrenilir.',ieee_forest:'Dengeli Random Forest; eksik değer doldurma yalnızca eğitim verisinde öğrenilir.'};
+  Object.assign(notes, {ieee_behavioral:'Kart göstergesinin geçmiş işlem sayısı ve tutarı ile XGBoost.', ieee_graph:'Kart ile cihaz veya e-posta alan adı ilişkilerinin geçmiş sayıları ile XGBoost.', ieee_graphsage:'Kart ve cihaz veya e-posta alan adı düğümlerinde zamansal GraphSAGE; izole GNN ortamı gerekir. Bunlar kesin kişi kimliği değildir.', ieee_catboost:'Kategorik işlem alanlarını kullanan CatBoost; CPU, doğrulamada ROC-AUC ile erken durdurma.', ieee_lightgbm:'Kategorik işlem alanlarını kullanan LightGBM; CPU, doğrulamada PR-AUC ile erken durdurma.'});
+  Object.assign(notes, {paysim_logistic:'Dengeli lojistik regresyon; işlem ve işlem öncesi/sonrası bakiye alanları.', paysim_forest:'Dengeli Random Forest; işlem ve işlem öncesi/sonrası bakiye alanları. Bellek kullanımı yüksek olabilir.', paysim_catboost:'İşlem ve işlem öncesi/sonrası bakiye alanları; doğrulamada ROC-AUC ile erken durdurma.', paysim_lightgbm:'İşlem ve işlem öncesi/sonrası bakiye alanları; doğrulamada PR-AUC ile erken durdurma.'});
+  notes.ieee_lightgbm_extended = 'V alanları, identity, cihaz ve yalnızca geçmiş işlemlere dayalı kart özellikleri; CPU ve yüksek RAM gerektirir.';
+  notes.risk_rules = 'Eğitimdeki normal ve fraud örneklerinden özellik bazında risk kanıtı çıkarır. Eşik doğrulamada F1 ile otomatik seçilir; slider farklı eşikleri inceler. Skor fraud olasılığı değildir.';
+  if (model.startsWith('elliptic_')) notes[model] = ($('dataset-select').value === 'elliptic_pre' ? '43 öncesi: eğitim 1–28, doğrulama 29–34, test 35–42.' : 'Stres testi: eğitim 1–34, doğrulama 35–42, test 43–49.') + ' Yalnızca etiketli işlemler değerlendirilir. Graph modelleri aynı dönem grafiğinin tamamını kullanır; çevrim dışıdır.';
+  if (['ieee_catboost','paysim_catboost','elliptic_catboost'].includes(model)) $('max_depth').max = 16;
   $('dataset-note').textContent = notes[$('model-select').value];
   const dataset = state.datasets.find(item => item.id === $('dataset-select').value);
-  if (dataset && !dataset.ready) $('dataset-note').textContent += ' Dosya henüz yok: datasets/ieee_cis/train_transaction.csv. Kaggle erişimini ve yarışma kurallarını tamamlayın.';
+  if (dataset && !dataset.ready) $('dataset-note').textContent += dataset.id.startsWith('elliptic') ? ' Üç Elliptic CSV dosyası datasets/eliptic altında gerekli.' : ' Dosya henüz yok: datasets/ieee_cis/train_transaction.csv.';
 }
 
 function updateDatasetModels() {
   const dataset = $('dataset-select').value, previous = $('model-select').value;
-  const models = state.models.filter(model => model.dataset === dataset);
+  const models = state.models.filter(model => model.dataset === dataset || model.datasets?.includes(dataset));
   $('model-select').innerHTML = models.map(model => `<option value="${esc(model.id)}">${esc(model.name)}</option>`).join('');
   if (models.some(model => model.id === previous)) $('model-select').value = previous;
   updateFields();
-  const active = state.runs.some(run => ['running','queued'].includes(run.status));
-  $('start-training').disabled = active || !state.datasets.find(item => item.id === dataset)?.ready;
+  $('start-training').disabled = state.starting || !state.datasets.find(item => item.id === dataset)?.ready;
+  $('start-risk-all').disabled = state.starting;
 }
 
 let lastCpu = null;
 async function renderJob() {
+  const jobs = state.runs.filter(r => !r.legacy);
+  $('job-select').innerHTML = '<option value="">Çalışma seçin</option>' + jobs.map(r => `<option value="${esc(r.id)}">${esc(r.model_name)} · ${esc(statuses[r.status] || r.status)} · ${date(r.started_at || r.created_at)}</option>`).join('');
+  $('job-select').value = state.selected || '';
   const run = state.runs.find(r => r.id === state.selected);
-  if (!run) return;
+  if (!run) {
+    $('cancel-training').hidden = true; $('log-title').textContent = 'Bir çalışma seçin';
+    $('job-status').textContent = 'Bekliyor'; $('job-status').className = 'status-pill';
+    $('job-system').textContent = ''; $('job-details').textContent = ''; $('job-log').textContent = 'Henüz çalışma seçilmedi.';
+    return;
+  }
   $('log-title').textContent = `${run.model_name} · ${run.id}`;
   $('job-status').textContent = statuses[run.status] || run.status;
   $('job-status').className = `status-pill ${run.status}`;
@@ -207,6 +284,7 @@ async function renderJob() {
   $('cancel-training').hidden = !['running','queued'].includes(run.status);
   try {
     const system = await api(`/api/system?id=${encodeURIComponent(run.id)}`);
+    if (state.selected !== run.id) return;
     let cpu = '—';
     const now = performance.now();
     if (lastCpu && lastCpu.id === run.id && system.cpu_seconds != null && system.cpu_seconds >= lastCpu.value) cpu = `${Math.round((system.cpu_seconds-lastCpu.value)*100000/(now-lastCpu.time))}%`;
@@ -217,19 +295,45 @@ async function renderJob() {
     const progress = system.progress == null ? 'Belirsiz' : `%${(system.progress*100).toFixed(1)} (üst sınıra göre)`;
     const eta = system.progress > 0 && system.progress < 1 && system.elapsed_seconds > 0 ? ` · yaklaşık ${Math.ceil(system.elapsed_seconds*(1-system.progress)/system.progress/60)} dk kalan (erken durma hariç)` : '';
     $('job-system').textContent = `Geçen süre: ${elapsed} · CPU: ${cpu} · İşlem belleği: ${memory} · GPU bellek (toplam): ${gpu}\nİlerleme: ${progress}${eta}`;
-  } catch { $('job-system').textContent = 'Sistem bilgisi alınamadı.'; }
-  try { $('job-log').textContent = (await api(`/api/log?id=${encodeURIComponent(run.id)}`)).log || 'Çalışma başlatılıyor...'; }
-  catch (error) { $('job-log').textContent = error.message; }
+  } catch { if (state.selected === run.id) $('job-system').textContent = 'Sistem bilgisi alınamadı.'; }
+  try { const data = await api(`/api/log?id=${encodeURIComponent(run.id)}`); if (state.selected === run.id) $('job-log').textContent = data.log || 'Çalışma başlatılıyor...'; }
+  catch (error) { if (state.selected === run.id) $('job-log').textContent = error.message; }
 }
 
 async function refresh() {
   try {
     state.runs = (await api('/api/runs')).runs;
     const active = state.runs.find(r => ['running','queued'].includes(r.status));
-    $('start-training').disabled = !!active || !state.datasets.find(item => item.id === $('dataset-select').value)?.ready;
+    $('start-training').disabled = state.starting || !state.datasets.find(item => item.id === $('dataset-select').value)?.ready;
+    $('start-risk-all').disabled = state.starting;
     if (!state.selected && active) state.selected = active.id;
     renderOverview(); renderModels(); await renderJob();
   } catch (error) { $('global-error').hidden = false; $('global-error').textContent = error.message; }
+}
+
+async function startAllRisk() {
+  if (state.starting) return;
+  state.starting = true;
+  $('start-training').disabled = true; $('start-risk-all').disabled = true;
+  const started = [], failed = [];
+  try {
+    for (const id of ['paysim', 'ieee_cis', 'elliptic_pre', 'elliptic']) {
+      const dataset = state.datasets.find(item => item.id === id);
+      const name = dataset?.name || id;
+      $('form-message').textContent = `${name} başlatılıyor...`;
+      if (!dataset?.ready) { failed.push(`${name}: veri hazır değil`); continue; }
+      try {
+        const run = await api('/api/runs', {method:'POST', headers:{'Content-Type':'application/json','X-Dashboard-Token':state.token}, body:JSON.stringify({model:'risk_rules', dataset:id, parameters:{device:'cpu'}})});
+        started.push(name); state.selected = run.id;
+      } catch (error) { failed.push(`${name}: ${error.message}`); }
+    }
+    $('form-message').textContent = `${started.length} çalışma başlatıldı.${failed.length ? ` Başlatılamayanlar: ${failed.join('; ')}` : ''}`;
+    await refresh();
+  } finally {
+    state.starting = false;
+    $('start-training').disabled = !state.datasets.find(item => item.id === $('dataset-select').value)?.ready;
+    $('start-risk-all').disabled = false;
+  }
 }
 
 async function start() {
@@ -238,10 +342,20 @@ async function start() {
     state.token = session.token; state.models = session.models.map(model => ({...model, dataset:model.dataset || 'paysim'})); state.datasets = session.datasets.map(dataset => ({...dataset, ready:dataset.ready ?? true})); state.splits = data.splits; state.timeline = data.timeline;
     $('history-model').innerHTML += state.models.map(model => `<option value="${esc(model.id)}">${esc(model.name)}</option>`).join('');
     $('dataset-select').innerHTML = session.datasets.map(data => `<option value="${esc(data.id)}">${esc(data.name)}</option>`).join('');
+    $('data-dataset').innerHTML = session.datasets.map(data => `<option value="${esc(data.id)}">${esc(data.name)}</option>`).join('');
     updateDatasetModels(); setupHelp(); renderData(); screen();
     $('model-select').addEventListener('change', updateFields);
     $('dataset-select').addEventListener('change', updateDatasetModels);
+    $('data-dataset').addEventListener('change', loadData);
     $('overview-dataset').addEventListener('change', () => { renderOverview(); renderModels(); });
+    $('scorecard-dataset').addEventListener('change', renderModels);
+    $('live-threshold-run').addEventListener('change', syncThresholdLab);
+    $('live-threshold').addEventListener('input', () => {
+      labRequest++; clearTimeout(labTimer);
+      $('live-threshold-value').value = Number($('live-threshold').value).toFixed(6);
+      labTimer = setTimeout(updateThresholdLab, 200);
+    });
+    $('job-select').addEventListener('change', event => { state.selected = event.target.value || null; renderJob(); });
     $('history-model').addEventListener('change', renderModels); $('history-status').addEventListener('change', renderModels);
     $('compare-a').addEventListener('change', updateCompare); $('compare-b').addEventListener('change', updateCompare);
     let analysisTimer;
@@ -255,16 +369,18 @@ async function start() {
       catch (error) { $('form-message').textContent = error.message; }
     });
     $('training-form').addEventListener('submit', async event => {
-      event.preventDefault(); $('start-training').disabled = true; $('form-message').textContent = 'Eğitim başlatılıyor...';
-      const sage = $('model-select').value === 'graphsage';
+      event.preventDefault(); if (state.starting) return; state.starting = true; $('start-training').disabled = true; $('start-risk-all').disabled = true; $('form-message').textContent = 'Eğitim başlatılıyor...';
+      const ellipticGnn = ['elliptic_graphsage','elliptic_gcn','elliptic_gat'].includes($('model-select').value), sage = ['graphsage','ieee_graphsage'].includes($('model-select').value) || ellipticGnn;
       const model = $('model-select').value;
-      const keys = sage ? ['epochs','batch_size','hidden_dim'] : model === 'ieee_logistic' ? ['max_iter'] : model === 'ieee_forest' ? ['trees','max_depth','min_samples_leaf'] : ['rounds','early_stopping','max_depth','learning_rate'];
+      const keys = model === 'risk_rules' ? [] : sage ? (ellipticGnn ? ['epochs','hidden_dim'] : ['epochs','batch_size','hidden_dim']) : ['ieee_logistic','paysim_logistic','elliptic_logistic'].includes(model) ? ['max_iter'] : ['ieee_forest','paysim_forest','elliptic_forest'].includes(model) ? ['trees','max_depth','min_samples_leaf'] : ['rounds','early_stopping','max_depth','learning_rate'];
       const parameters = {device:$('device').value}; keys.forEach(key => parameters[key] = Number($(key).value));
       try {
         const run = await api('/api/runs', {method:'POST', headers:{'Content-Type':'application/json','X-Dashboard-Token':state.token}, body:JSON.stringify({model:$('model-select').value,dataset:$('dataset-select').value,parameters})});
         state.selected = run.id; $('form-message').textContent = 'Eğitim başlatıldı.'; await refresh();
-      } catch (error) { $('form-message').textContent = error.message; $('start-training').disabled = false; }
+      } catch (error) { $('form-message').textContent = error.message; }
+      finally { state.starting = false; $('start-training').disabled = !state.datasets.find(item => item.id === $('dataset-select').value)?.ready; $('start-risk-all').disabled = false; }
     });
+    $('start-risk-all').addEventListener('click', startAllRisk);
     await refresh(); setInterval(refresh, 4000);
   } catch (error) { $('global-error').hidden = false; $('global-error').textContent = `${error.message} Proje kökünde python dashboard/server.py çalıştırın.`; screen(); }
 }

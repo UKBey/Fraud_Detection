@@ -1,0 +1,142 @@
+\section{Proposed Model and System Design}
+\label{sec:objectives}
+This section describes the implemented architecture, dataset adapters, common
+risk scoring procedure and dashboard workflow. The same scoring code is used
+for each dataset, while the adapters define the available input representation.
+
+\subsection{Architecture and responsibilities}
+Figure~\ref{fig:architecture} summarizes the system. A browser interface sends
+requests to a local Python HTTP service. The service validates the selected
+dataset, detector and parameters, then launches a worker process. The worker
+loads the relevant adapter, fits the method, selects a threshold and writes
+artifacts to its own experiment directory. The interface retrieves status,
+logs, resource summaries and evaluation results from the service.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{system_architecture.png}
+\caption{Implemented local experiment workflow. Dataset-specific preparation
+feeds a shared scoring interface or a compatible baseline.}
+\label{fig:architecture}
+\end{figure}
+
+The principal responsibilities are deliberately separated. The adapter handles
+column selection, chronological masks, class interpretation and display
+context. The scoring module receives numerical feature arrays and training
+labels; it has no dataset-name branch. The experiment layer selects the
+threshold and saves metrics. The dashboard displays results without silently
+replacing the recorded decision policy when a slider is moved.
+
+\subsection{Dataset adapters and feature availability}
+The common algorithm uses log-transformed transaction amount, log-transformed
+sender balance before the transaction, and train-fitted transaction-type
+indicators for PAYSim. It does not use post-transaction balances. The IEEE-CIS
+adapter selects available amount, distance, C and D fields and train-fitted
+product-type indicators. Its feature set is smaller than that of the extended
+LightGBM experiment. The Elliptic adapter supplies 93 local numerical fields;
+the time-step field is used for splitting rather than as a predictor.
+
+The adapters retain context such as time, transaction type and amount when
+available. Elliptic's anonymized features do not provide a directly
+interpretable amount or type; those values are left unavailable instead of
+being fabricated. Elliptic unknown labels are excluded from the common
+algorithm's supervised fitting, threshold selection and evaluation.
+
+The same algorithm therefore means a shared scoring procedure, not a shared
+semantic feature schema or a single fitted model for all datasets. A separate
+reference and threshold are fitted for each evaluation setting. Input-feature
+differences must be considered when comparing the resulting scores with other
+methods.
+
+\subsection{Common risk algorithm: version 2}
+Let $x=(x_1,\ldots,x_d)$ be a numerical transaction representation and
+$y\in\{0,1\}$ its training label. For feature $j$, unique empirical quantiles at
+levels $0.1,0.2,\ldots,0.9$ are computed from finite, normal training values.
+They define ordered bins. An additional bin represents missing or non-finite
+values. A feature with no finite normal training values is omitted.
+
+Let $n_{cjb}$ denote the number of training examples from class $c$ assigned to
+bin $b$, $N_c$ the class count and $B_j$ the number of bins. Additive smoothing
+with $\alpha=10$ yields
+\begin{equation}
+ p_{cjb}=\frac{n_{cjb}+\alpha}{N_c+\alpha B_j}.
+ \label{eq:conditional}
+\end{equation}
+Signed evidence and a feature weight are then computed as
+\begin{align}
+ e_{jb}&=\operatorname{clip}\!\left(\log\frac{p_{1jb}}{p_{0jb}},-5,5\right),
+ \label{eq:evidence}\\
+ w_j&=\frac{1}{2}\sum_b\left|p_{1jb}-p_{0jb}\right|.
+ \label{eq:weight}
+\end{align}
+The weight measures the separation of the two smoothed feature distributions.
+For bin assignment $b_j(x_j)$, the combined evidence is
+\begin{equation}
+ z(x)=\frac{\sum_j w_j e_{j,b_j(x_j)}}{\sum_j w_j},
+ \qquad s(x)=\frac{1}{1+\exp(-\operatorname{clip}(z(x),-20,20))}.
+ \label{eq:score}
+\end{equation}
+If every usable feature has zero weight, the implementation returns $s(x)=0.5$.
+The logistic transformation bounds the score; it does not establish probability
+calibration. Feature dependencies are not modeled explicitly, and correlated
+fields can contribute overlapping evidence. This limits the interpretation of
+the score as independent statistical evidence.
+
+Version 1 used absolute deviation from normal training examples and combined
+the highest feature-percentile deviations. Version 2 uses both labeled classes
+to distinguish unusual legitimate behavior from feature values associated with
+fraud. Historical runs retain their original method configuration and results.
+
+\subsection{Threshold selection and evaluation}
+For a selected threshold $\tau$, a transaction is marked positive when
+$s(x)\geq\tau$. New dashboard runs select $\tau$ from validation scores:
+\begin{equation}
+ \tau^*=\arg\max_{\tau\in\mathcal{T}_{\mathrm{val}}}
+ F_1(y_{\mathrm{val}},\mathbf{1}[s(x_{\mathrm{val}})\geq\tau]),
+ \label{eq:threshold}
+\end{equation}
+where $\mathcal{T}_{\mathrm{val}}$ contains thresholds returned by the validation
+precision--recall computation. The selected threshold is frozen before test
+scoring. Test labels are not inputs to this fitting or threshold-selection
+procedure.
+
+The principal threshold-dependent measures are
+\begin{equation}
+ P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad
+ F_1=\frac{2TP}{2TP+FP+FN}.
+\end{equation}
+Zero-denominator precision or recall is reported as zero. AP and ROC-AUC are
+also saved. The dashboard slider recomputes threshold-dependent measures from
+the stored test scores and labels; it does not retrain the detector or rewrite
+the experiment. Using slider outcomes to choose future configurations still
+introduces test-driven development bias.
+
+\subsection{Graph evaluation protocols}
+PAYSim and IEEE-CIS GraphSAGE classify transactions using endpoint embeddings
+and transaction attributes. Their temporal sampler uses strictly earlier
+integer timestamps. Constant node inputs avoid encoding future aggregate
+information as static node features. The IEEE-CIS relations remain proxy
+relationships rather than verified account identities.
+
+Elliptic graph models instead classify transaction nodes. Separate graph
+snapshots are assigned to each chronological partition, and labels from
+validation or test are not used in the training loss. The complete graph for a
+step, including unknown-label nodes, is used for neighborhood aggregation. Edges
+are used in both directions. This is an offline snapshot protocol: same-step
+connections may be unavailable when a transaction first arrives. It must not
+be described as verified real-time detection.
+
+\subsection{Artifacts, user workflow and implementation limits}
+Each dashboard run saves a status record, log, configuration, fitted model,
+metrics and per-transaction test predictions. The risk model artifact includes
+its version, bin evidence, feature order and threshold. Separate numerical
+schemas require the matching adapter and feature order when reusing a fitted
+reference.
+
+Users launch compatible detectors, inspect dated results and rerun the common
+algorithm across all four settings. Launch failures are reported; shared
+resource exhaustion can terminate jobs. Automated checks cover class handling,
+time boundaries, thresholds, metric/prediction agreement and dashboard process
+controls. Sustained-load benchmarking and a production security audit remain
+future work.
+\clearpage

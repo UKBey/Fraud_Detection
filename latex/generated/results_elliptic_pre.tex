@@ -1,0 +1,22 @@
+\begin{table}[htbp]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\caption{Recorded test results for Elliptic before step 43. P, R, F1 and AP are percentages.}
+\label{tab:results-elliptic-pre}
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & P & R & F1 & AP & FP & FN \\
+\midrule
+Common risk v2 & 90.22 & 81.73 & 85.76 & 89.01 & 81 & 167 \\
+Random Forest & 82.51 & 86.21 & 84.32 & 90.82 & 167 & 126 \\
+CatBoost & 83.47 & 78.99 & 81.17 & 88.26 & 143 & 192 \\
+LightGBM & 84.75 & 76.59 & 80.46 & 88.27 & 126 & 214 \\
+Graph + XGBoost & 80.35 & 75.60 & 77.90 & 83.85 & 169 & 223 \\
+XGBoost & 64.07 & 84.46 & 72.86 & 86.20 & 433 & 142 \\
+Logistic regression & 36.30 & 88.40 & 51.46 & 31.32 & 1,418 & 106 \\
+GraphSAGE & 41.41 & 55.14 & 47.30 & 49.35 & 713 & 410 \\
+GCN & 34.85 & 51.09 & 41.44 & 33.67 & 873 & 447 \\
+GAT & 34.41 & 45.51 & 39.19 & 35.53 & 793 & 498 \\
+\bottomrule
+\end{tabular}
+\end{table}

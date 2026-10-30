@@ -15,5 +15,33 @@ Transaction and card features are used. Missing values are imputed using trainin
 data only for logistic regression and Random Forest, and logistic inputs are scaled
 using training data only. Categorical values use train-fitted ordinal codes; logistic
 coefficients are descriptive and should be interpreted cautiously for such fields.
-Identity data is not joined, and the PAYSim-specific graph models are not offered
-for IEEE-CIS.
+The dashboard also offers IEEE-CIS Behavioral, Behavioral + Graph and GraphSAGE.
+Behavioral adds the card proxy's strictly earlier transaction count and amount.
+The graph variants also use relationships between a composite card/address proxy
+and DeviceInfo from `train_identity.csv` when present, otherwise P_emaildomain.
+Missing identifiers get transaction-specific nodes. DeviceInfo and email domain
+are shared attributes, not unique devices or people; this is a proxy graph, not
+the sender/receiver account graph available in PAYSim. Simultaneous transactions
+are excluded from each other's history. GraphSAGE uses temporal neighbor sampling
+and the same isolated environment as PAYSim GraphSAGE. All models use the same
+chronological split; the decision threshold is selected on validation only.
+
+CatBoost and LightGBM are also available as CPU models. They use the same base
+transaction columns and split, with native handling of categorical fields.
+CatBoost chooses its best iteration by validation ROC-AUC; LightGBM uses
+validation average precision. Their F1 decision thresholds are selected on
+validation. Set up their separate environment from the project root on Windows:
+
+The separate `IEEE-CIS LightGBM Genişletilmiş` experiment uses the full V-series,
+available identity and device columns, transaction amount/time transformations,
+and strictly earlier card-proxy history. Identity rows are left-joined by ID;
+missing identities remain in the dataset. Categories are fitted on train only,
+and both early stopping and the decision threshold use validation only. It uses
+the same temporal split as the other IEEE-CIS models and can require substantial
+RAM. The anonymized V and identity fields do not establish their availability at
+decision time; check the data provenance before using this for live scoring.
+
+```powershell
+python -m venv --system-site-packages .venv-ieee
+.\.venv-ieee\Scripts\python.exe -m pip install numpy pandas scikit-learn catboost lightgbm
+```

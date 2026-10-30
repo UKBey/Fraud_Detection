@@ -1,0 +1,44 @@
+\section{Motivation}
+\label{sec:motivation}
+This section translates the need for inspectable experiments into functional
+requirements, design constraints and success criteria.
+
+A collection of notebooks can produce model scores without reliably tying
+each result to a dataset, time split, threshold and configuration. A common
+control panel reduces the effort needed to launch and inspect experiments
+while preserving those distinctions. A shared scoring interface also makes it
+possible to compare an implementation across different numerical schemas.
+
+\subsection{Functional requirements}
+\begin{enumerate}
+    \item Select a dataset and a compatible model or risk scoring algorithm.
+    \item Adapt source columns and preserve chronological evaluation periods.
+    \item Save an independent experiment directory with parameters, timestamps,
+    status, model artifacts, test predictions and metrics.
+    \item Monitor logs and resource information and stop an individual process.
+    \item Explore threshold scenarios from saved predictions without retraining
+    or overwriting the recorded result.
+    \item Re-run the common algorithm in all four evaluation settings from one
+    dashboard action and report partial launch failures.
+\end{enumerate}
+
+\subsection{Design constraints and quality requirements}
+The platform runs locally on a development workstation. The HTTP service binds
+to loopback; mutation requests check the host, origin and session token.
+Experiments execute in separate Python processes and directories. These
+measures support local isolation, but do not constitute a production
+authentication or multi-user security design.
+
+Repeatability requires retaining fitted preprocessing and thresholds as well
+as final metrics. Missing identities, unseen categories and unknown labels
+require explicit handling. Concurrent experiments share CPU, RAM and GPU
+resources. The current launcher has no global memory budget or persistent
+scheduling queue.
+
+\subsection{Success criteria}
+Software success requires the same scoring implementation to accept each
+adapter's numerical output and produce metrics consistent with saved test
+predictions. Predictive success is evaluated within each dataset and period;
+no universal target score is assumed. Reporting failures under temporal change
+is part of the deliverable rather than a reason to remove difficult test data.
+\clearpage

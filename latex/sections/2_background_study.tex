@@ -1,0 +1,60 @@
+\section{Background}
+\label{sec:background_study}
+This section introduces the modeling approaches, dataset characteristics and
+evaluation concepts needed to interpret the implemented system.
+
+\subsection{Tabular and graph-based detection}
+Logistic regression provides a linear reference, while random forests combine
+decision trees. Gradient boosting builds additive tree ensembles. The project
+includes XGBoost~\cite{chen2016xgboost}, LightGBM~\cite{ke2017lightgbm} and
+CatBoost~\cite{prokhorenkova2018catboost}. These implementations provide
+alternative approaches to numerical and categorical attributes. Their local
+performance is established experimentally, not inferred from complexity alone.
+
+GraphSAGE constructs representations by aggregating neighborhood
+information~\cite{hamilton2017graphsage}. The project also includes GCN and GAT
+for Elliptic. In PAYSim, historical edges connect account identifiers. In
+IEEE-CIS, relations are constructed from card, device and email-domain proxies;
+these do not identify unique people or devices. An Elliptic node represents a
+transaction rather than an account. These distinctions affect what graph
+learning can contribute to a particular task.
+
+\subsection{Dataset characteristics}
+PAYSim was introduced as a simulator for generating mobile-money transactions
+for financial research~\cite{lopez2016paysim}. The local source contains
+6,362,620 transactions and includes types, amounts, balances and account
+identifiers. Its synthetic origin limits conclusions about deployment on real
+banking transactions.
+
+IEEE-CIS supplies transaction and identity files joined by
+\texttt{TransactionID}; not every transaction has an identity record. Its time
+field is an offset from an undisclosed reference~\cite{ieeecis2019}. The local
+labeled transaction file has 590,540 rows. The competition's separate test file
+lacks public labels and is not used as the project's scored holdout.
+
+Elliptic contains 203,769 nodes and 234,355 directed edges. Its labels distinguish
+licit, illicit and unknown transactions. The original study describes 49
+snapshots and a performance disruption around step 43 associated with a
+dark-market shutdown~\cite{weber2019elliptic}. Pre-change and post-change periods
+are therefore evaluated separately here. Unknown labels are excluded from
+supervised loss and evaluation rather than treated as licit.
+
+\subsection{Evaluation under imbalance and time}
+Chronological partitioning evaluates a detector on a later period than its
+training period. Learned category mappings, transformations and class weights
+must use the designated training partition. Validation data supports model and
+threshold selection. The test partition measures the resulting configuration.
+
+Precision--recall analysis is useful when positives are
+rare~\cite{saito2015precision}. This project reports average precision (AP),
+stored under a PR-AUC field in the dashboard. For fixed scores, changing the
+threshold changes precision, recall and F1 but does not change AP. A bounded
+risk score is not automatically a calibrated probability of fraud.
+
+\subsection{Position of the proposed implementation}
+The common algorithm is an engineering baseline based on smoothed
+class-conditional feature evidence. It is compared with established models;
+the implementation is not presented as a theoretically novel classifier.
+Published benchmark scores are not inserted into local result tables because
+their feature sets, splits and evaluation procedures differ.
+\clearpage

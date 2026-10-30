@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xgboost as xgb
 from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_curve, roc_auc_score
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +14,8 @@ FEATURES = ["TransactionDT", "TransactionAmt", "ProductCD", *[f"card{i}" for i i
             "addr1", "addr2", "dist1", "dist2", "P_emaildomain", "R_emaildomain",
             *[f"C{i}" for i in range(1, 15)], *[f"D{i}" for i in range(1, 16)],
             *[f"M{i}" for i in range(1, 10)]]
+CATEGORICAL = {"ProductCD", *[f"card{i}" for i in range(1, 7)], "addr1", "addr2",
+               "P_emaildomain", "R_emaildomain", *[f"M{i}" for i in range(1, 10)]}
 
 
 def scores(labels, probabilities, threshold, split):
@@ -44,6 +45,10 @@ def train(out, params, source=None, model_kind="ieee_xgboost"):
     if frame["TransactionID"].duplicated().any() or frame["TransactionDT"].isna().any() or not frame["isFraud"].isin([0, 1]).all():
         raise ValueError("IEEE-CIS kimlikleri, zaman alanı veya fraud etiketleri geçersiz.")
     frame = frame.sort_values(["TransactionDT", "TransactionID"], kind="stable").reset_index(drop=True)
+    if model_kind in ("ieee_behavioral", "ieee_graph", "ieee_graphsage"):
+        from ieee_cis_features import add_history_features
+        extra = add_history_features(frame, source.parent, model_kind != "ieee_behavioral")
+        features.extend(extra)
     times = frame["TransactionDT"].to_numpy()
     train_cut = times[int(len(times) * 0.70)]
     val_cut = times[int(len(times) * 0.85)]
@@ -67,7 +72,8 @@ def train(out, params, source=None, model_kind="ieee_xgboost"):
             encoded[name] = pd.to_numeric(column, errors="coerce").astype(np.float32)
     weight = float((train_mask.sum() - labels[train_mask].sum()) / labels[train_mask].sum())
     history = {}
-    if model_kind == "ieee_xgboost":
+    if model_kind in ("ieee_xgboost", "ieee_behavioral", "ieee_graph"):
+        import xgboost as xgb
         settings = {"objective": "binary:logistic", "eval_metric": "aucpr", "tree_method": "hist",
                     "device": params["device"], "max_depth": params["max_depth"], "eta": params["learning_rate"],
                     "scale_pos_weight": weight, "seed": 42, "nthread": 8}
@@ -78,6 +84,47 @@ def train(out, params, source=None, model_kind="ieee_xgboost"):
         best = model.best_iteration + 1
         val_scores = model.predict(dval, iteration_range=(0, best))
         probabilities = model.predict(xgb.DMatrix(encoded.loc[test_mask]), iteration_range=(0, best))
+    elif model_kind in ("ieee_catboost", "ieee_lightgbm"):
+        native = encoded.copy()
+        categorical = [name for name in features if name in CATEGORICAL]
+        for name in categorical:
+            values = frame[name].astype("string").fillna("__missing__")
+            categories[name] = sorted(values[train_mask].unique().tolist())
+            if model_kind == "ieee_catboost":
+                native[name] = values.astype(str)
+            else:
+                native[name] = pd.Categorical(values.where(values.isin(categories[name])), categories=categories[name])
+        if model_kind == "ieee_catboost":
+            from catboost import CatBoostClassifier
+            settings = {"iterations": params["rounds"], "depth": params["max_depth"], "learning_rate": params["learning_rate"],
+                        "loss_function": "Logloss", "eval_metric": "AUC", "class_weights": [1.0, weight],
+                        "random_seed": 42, "thread_count": 8, "allow_writing_files": False}
+            model = CatBoostClassifier(**settings)
+            model.fit(native.loc[train_mask], labels[train_mask], cat_features=categorical,
+                      eval_set=(native.loc[validation_mask], labels[validation_mask]),
+                      early_stopping_rounds=params["early_stopping"], verbose=50)
+            best = model.best_iteration_ + 1
+            val_scores = model.predict_proba(native.loc[validation_mask])[:, 1]
+            probabilities = model.predict_proba(native.loc[test_mask])[:, 1]
+        else:
+            import lightgbm as lgb
+            settings = {"objective": "binary", "metric": "None", "learning_rate": params["learning_rate"],
+                        "max_depth": params["max_depth"], "scale_pos_weight": weight,
+                        "seed": 42, "num_threads": 8, "verbosity": -1}
+            dtrain = lgb.Dataset(native.loc[train_mask], label=labels[train_mask], categorical_feature=categorical)
+            dval = lgb.Dataset(native.loc[validation_mask], label=labels[validation_mask], categorical_feature=categorical, reference=dtrain)
+            def average_precision(predictions, dataset):
+                return "average_precision", average_precision_score(dataset.get_label(), predictions), True
+            results = {}
+            model = lgb.train(settings, dtrain, num_boost_round=params["rounds"], valid_sets=[dval], valid_names=["validation"],
+                              feval=average_precision, callbacks=[lgb.early_stopping(params["early_stopping"]), lgb.log_evaluation(50), lgb.record_evaluation(results)])
+            history = {"validation": {"aucpr": results["validation"]["average_precision"]}}
+            best = model.best_iteration
+            val_scores = model.predict(native.loc[validation_mask], num_iteration=best)
+            probabilities = model.predict(native.loc[test_mask], num_iteration=best)
+    elif model_kind == "ieee_graphsage":
+        from ieee_graphsage import train_graphsage
+        model, settings, history, best, val_scores, probabilities = train_graphsage(frame, encoded, labels, masks, params)
     elif model_kind in ("ieee_logistic", "ieee_forest"):
         from sklearn.impute import SimpleImputer
         from sklearn.pipeline import make_pipeline
@@ -106,8 +153,18 @@ def train(out, params, source=None, model_kind="ieee_xgboost"):
     metrics = scores(labels[test_mask], probabilities, threshold, "test")
     metrics.update(frozen_validation_threshold=threshold, threshold_was_optimized_on_test=False, best_iteration_from_validation=best)
     out.mkdir(parents=True, exist_ok=True)
-    if model_kind == "ieee_xgboost":
+    if model_kind in ("ieee_xgboost", "ieee_behavioral", "ieee_graph"):
         model.save_model(out / "ieee_xgboost_model.json")
+    elif model_kind == "ieee_graphsage":
+        import torch
+        model["decision_threshold"] = threshold
+        model["features"] = features
+        model["categorical_train_values"] = categories
+        torch.save(model, out / "ieee_graphsage_model.pt")
+    elif model_kind in ("ieee_catboost", "ieee_lightgbm"):
+        model.save_model(str(out / ("ieee_catboost_model.cbm" if model_kind == "ieee_catboost" else "ieee_lightgbm_model.txt")))
+        values = model.get_feature_importance() if model_kind == "ieee_catboost" else model.feature_importance(importance_type="gain")
+        pd.DataFrame({"feature": features, "gain": values}).sort_values("gain", ascending=False).to_csv(out / "ieee_feature_importance.csv", index=False)
     else:
         import joblib
         joblib.dump(model, out / f"{model_kind}_model.joblib")
@@ -120,8 +177,9 @@ def train(out, params, source=None, model_kind="ieee_xgboost"):
     split_info = {name: {"rows": int(mask.sum()), "fraud_rows": int(labels[mask].sum()),
                          "first_time": int(times[mask].min()), "last_time": int(times[mask].max())} for name, mask in masks.items()}
     (out / "ieee_config.json").write_text(json.dumps({"parameters": settings, "features": features, "categorical_train_values": categories,
-                                                      "model_kind": model_kind, "importance_kind": "absolute_standardized_coefficient" if model_kind == "ieee_logistic" else "impurity" if model_kind == "ieee_forest" else "gain",
+                                                      "model_kind": model_kind, "importance_kind": "none" if model_kind == "ieee_graphsage" else "absolute_standardized_coefficient" if model_kind == "ieee_logistic" else "impurity" if model_kind == "ieee_forest" else "catboost" if model_kind == "ieee_catboost" else "lightgbm_gain" if model_kind == "ieee_lightgbm" else "gain",
                                                       "splits": split_info, "source": source.name,
+                                                      "graph_definition": "card1-6 and addr1 proxy linked to DeviceInfo, otherwise P_emaildomain; missing identifiers are unique per transaction" if model_kind in ("ieee_graph", "ieee_graphsage") else None,
                                                       "time_unit": "seconds from an unknown reference"}, indent=2), encoding="utf-8")
     test_frame = frame.loc[test_mask]
     pd.DataFrame({"row": np.arange(len(test_frame)), "step": test_frame["TransactionDT"].to_numpy(),
