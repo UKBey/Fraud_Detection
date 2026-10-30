@@ -5,8 +5,11 @@ This section reports the local experiment snapshot extracted on 29 October
 leaderboards. The latest completed run for each detector and setting was used;
 the highest-scoring historical run was not selected retrospectively.
 
+\input{sections/model_protocols}
+
 \subsection{Data partitions and reproducibility}
-PAYSim uses existing time-step splits: training steps 1--520, validation
+PAYSim partitions are defined by this project on the \texttt{step} field:
+training steps 1--520, validation
 521--631 and test 632--743. IEEE-CIS is sorted by transaction time and ID;
 70\% and 85\% boundary positions define timestamp cutoffs, keeping equal-time
 transactions together. This yields an internal labeled holdout rather than the
@@ -16,8 +19,17 @@ training 1--34, validation 35--42 and test 43--49.
 
 \input{generated/split_counts}
 
+PAYSim contains 8,213 positives among 6,362,620 transactions (0.129\%) overall,
+but the chronological test partition contains 1,252 among 89,466 (1.40\%).
+Transaction volume, particularly legitimate volume, falls in the final steps;
+the full-dataset class rate must therefore not be substituted for the test
+rate. The AP reference in each result-table caption is that test partition's
+positive rate. It is the AP of a constant-score detector and an approximate
+reference for random rankings, not a measured random-model experiment.
+
 Baseline settings vary by model family. Tree depth, boosting rounds, learning
-rate and early stopping are selected in the training center. The recorded
+rate and early stopping are user-configurable in the dashboard's training
+form (the ``training center''). The recorded
 Elliptic GNN runs used 10 epochs and hidden dimension 64. The second common
 algorithm uses the fixed smoothing and evidence rules in
 Equations~\ref{eq:conditional}--\ref{eq:score}. Its threshold is selected by
@@ -32,39 +44,58 @@ statistical significance.
 
 \subsection{PAYSim}
 \input{generated/results_paysim}
-Full XGBoost achieved F1 0.9393 and CatBoost achieved 0.9359. The two models
+Full XGBoost achieved F1 93.93\% and CatBoost achieved 93.59\%. The two models
 offered different error trade-offs: Full XGBoost produced 85 false positives
 and 68 false negatives; CatBoost produced 60 and 98. The common algorithm
-achieved F1 0.5713 with 396 false positives and 593 false negatives.
+achieved F1 57.13\% with 396 false positives and 593 false negatives.
 
-Feature access is essential to interpretation. Full XGBoost and the additional
-tabular baselines use pre- and post-transaction balances. The common algorithm
+Feature access is essential to interpretation. Full XGBoost, CatBoost,
+LightGBM, Random Forest and logistic regression use pre- and post-transaction
+balances. No-balance XGBoost, Behavioral XGBoost, Behavioral + Graph and
+GraphSAGE exclude every balance field. The common algorithm
 uses the sender's prior balance but not post-transaction balances, while the
-behavioral and graph baselines use their own approved features. This is not a
+behavioral and graph baselines use the history features defined in
+Table~\ref{tab:protocols}. This is not a
 controlled comparison in which only the learning algorithm changes. If a
 decision must precede transaction completion, post-transaction fields require
 a separate availability assessment.
 
+The saved LightGBM run is a degenerate configuration, not representative
+evidence of the learner's potential. Validation early stopping selected its
+first iteration; the training positive-class multiplier was 1,051.07, the
+test predictions had only four distinct values, and 3,765 scores were exactly
+1.0. Its validation-selected threshold was also 1.0. Recomputed AP and
+precision match the recorded values. The coarse, saturated ranking explains
+their similarity; the exact contribution of weighting and initialization has
+not been isolated experimentally. This failed configuration is retained
+transparently rather than replaced by test-guided tuning.
+
+Random Forest's precision and AP are 96.46018\% and 96.45818\%, respectively.
+Both round to 96.46\%, but they were independently recomputed from 9,076
+distinct saved scores; this is not a copying error.
+
+\FloatBarrier
 \subsection{IEEE-CIS}
 \input{generated/results_ieee_cis}
-The latest CatBoost run achieved F1 0.5329 and AP 0.5253, making it the strongest
+The latest CatBoost run achieved F1 53.29\% and AP 52.53\%, making it the strongest
 recorded F1 result in this setting. It detected 1,452 of 3,083 fraud examples,
 while missing 1,631. The extended LightGBM model added V and identity features
-but achieved F1 0.4998. More input fields did not produce a consistent gain in
+but achieved F1 49.98\%. More input fields did not produce a consistent gain in
 these configurations.
 
-The common algorithm achieved F1 0.2949 and AP 0.2059, with 3,120 false positives
+The common algorithm achieved F1 29.49\% and AP 20.59\%, with 3,120 false positives
 and 2,010 missed fraud examples. It improved on its first version, whose F1 was
-0.0927, but remained behind the strongest tree baselines. The common adapter
+9.27\%, but remained behind the strongest tree baselines. The common adapter
 uses a smaller feature set; its limitations cannot be attributed only to the
 scoring formula.
 
+\FloatBarrier
 \subsection{Elliptic before the change point}
 \input{generated/results_elliptic_pre}
-The common algorithm achieved F1 0.8576, compared with Random Forest at 0.8432.
-Its precision was 0.9022 and recall 0.8173: 747 of 914 labeled illicit examples
+The common algorithm achieved F1 85.76\%, compared with Random Forest at 84.32\%.
+Its precision was 90.22\% and recall 81.73\%: 747 of 914 labeled illicit examples
 were detected, with 81 false positives and 167 false negatives. Random Forest
-had higher AP, 0.9082 versus 0.8901, illustrating that a better result at one
+had higher AP, 90.82\% versus 89.01\%, illustrating that a better result at one
 decision threshold does not imply better ranking at all thresholds.
 
 The recorded GraphSAGE, GCN and GAT runs had lower F1 values than the strongest
@@ -72,15 +103,20 @@ tabular configurations. Their short training budget and snapshot protocol are
 part of the comparison; these results do not establish a general inferiority
 of graph learning.
 
+\FloatBarrier
 \subsection{Elliptic post-change stress test}
 \input{generated/results_elliptic}
 All recorded approaches performed poorly on steps 43--49. The common algorithm
 detected only one of 169 labeled illicit transactions, with 66 false positives,
-yielding F1 0.0085. Graph + XGBoost achieved F1 0.0300. The original dataset
+yielding F1 0.85\%. Graph + XGBoost achieved F1 3.00\%. The original dataset
 study also documents poor post-step-43 performance associated with a
 dark-market shutdown~\cite{weber2019elliptic}. The local collapse is consistent
 with a difficult temporal shift, although this observation alone does not
 identify the cause of every prediction error.
+
+The common algorithm's stress AP of 2.18\% is below the 2.53\% no-skill
+reference. This describes its observed ranking on this period; a single test
+result is insufficient to establish statistically worse-than-random behavior.
 
 \begin{figure}[htbp]
 \centering
@@ -91,21 +127,22 @@ need not attain the highest AP. Datasets and feature sets differ.}
 \label{fig:results-summary}
 \end{figure}
 
+\FloatBarrier
 \subsection{Interpretation and threats to validity}
-Version 2 improved common-algorithm F1 from 0.0851 to 0.5713 on PAYSim, from
-0.0927 to 0.2949 on IEEE-CIS and from 0.1724 to 0.8576 on pre-change Elliptic.
-Its stress-test F1 fell from 0.0502 to 0.0085. The earlier stress result detected
+\input{generated/review_experiments}
+
+Version 2 improved common-algorithm F1 from 8.51\% to 57.13\% on PAYSim, from
+9.27\% to 29.49\% on IEEE-CIS and from 17.24\% to 85.76\% on pre-change Elliptic.
+Its stress-test F1 fell from 5.02\% to 0.85\%. The earlier stress result detected
 more positives by producing 6,051 false alarms, whereas version 2 produced 66.
 These different policies demonstrate why F1, recall and error counts should
 be examined together.
 
-Several limitations prevent confirmatory claims. Test outcomes were inspected
-during iterative development, and model families use different features and
-training budgets. The pre-change Elliptic test period is also the stress
-setting's validation period, so the two settings are not independent
-experiments. Elliptic evaluation covers labeled nodes only; the label selection
-mechanism may limit population-level conclusions. Synthetic PAYSim behavior
-and post-transaction inputs further limit external validity. A future final
-evaluation should freeze the pipeline, predefine its policy and use fresh
-chronological data that has not guided development.
+These findings remain exploratory: test outcomes were inspected during
+development, and model inputs and budgets differ. Pre-change Elliptic test
+steps also serve as stress-validation steps, so the settings are not
+independent. Elliptic metrics cover selected labeled nodes only, while
+synthetic PAYSim and post-transaction inputs limit external validity.
+Confirmatory evaluation requires a frozen pipeline, a predefined policy and
+fresh chronological data that has not guided development.
 \clearpage

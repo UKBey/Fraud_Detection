@@ -31,6 +31,12 @@ Elliptic'in iki farklı test dönemi ve etiketsiz işlemler için
 [veri açıklamasını](datasets/eliptic/README.md) okuyun. Ortak algoritmanın
 nasıl çalıştığı [burada](scripts/RISK_ALGORITHM.md) açıklanır.
 
+Eğitim veya etiket kullanmayan yeni yöntem, model menüsündeki
+**Sabit Kurallı Fraud Modeli · Eğitimsiz** seçeneğidir. Tek politika tüm
+datasetlerde adapter'larla çalışır; kurallar, ağırlıklar ve %60 eşik sabittir.
+Etiketsiz kullanım, karar gerekçeleri ve sınırlar için
+[sabit model açıklamasını](scripts/FIXED_RULE_MODEL.md) okuyun.
+
 Kaynak CSV dosyaları Git LFS kullanır; klonlama ve ekleme öncesi `git lfs install`
 çalıştırın. GitHub'ın LFS kota ve dosya limitlerini ayrıca kontrol edin.
 
@@ -43,6 +49,8 @@ node dashboard/check.mjs
 node dashboard/test_help.mjs
 node dashboard/test_threshold_lab.js
 node dashboard/test_risk_batch.js
+node dashboard/test_fixed_rules.js
+python -m unittest discover -s scripts -p test_fixed_rules.py
 ```
 
 Scripts testleri için önce `gnn_test.ipynb` ile GraphSAGE ortamını hazırlayın.

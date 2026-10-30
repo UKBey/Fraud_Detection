@@ -58,19 +58,24 @@ def main():
             raise ValueError(f"Metrics disagree with error counts: {run['source']}")
     for dataset, name in SETTINGS.items():
         runs = sorted([r for (d, _), r in latest.items() if d == dataset], key=lambda r: r["metrics"]["f1_score"], reverse=True)
-        lines = [r"\begin{table}[htbp]", r"\centering\small", r"\setlength{\tabcolsep}{3pt}", rf"\caption{{Recorded test results for {name}. P, R, F1 and AP are percentages.}}", rf"\label{{tab:results-{dataset.replace('_','-')}}}", r"\begin{tabular}{lrrrrrr}", r"\toprule", r"Method & P & R & F1 & AP & FP & FN \\", r"\midrule"]
+        prevalence = latest[(dataset, "risk_rules")]["metrics"]
+        rate = 100 * prevalence["test_fraud_rows"] / prevalence["test_rows"]
+        lines = [r"\begin{table}[htbp]", r"\centering\footnotesize", r"\setlength{\tabcolsep}{3pt}", rf"\caption{{Recorded test results for {name}. P, R, F1 and AP are percentages; $\tau$ is selected by validation F1. No-skill AP reference (test prevalence): {rate:.2f}\%.}}", rf"\label{{tab:results-{dataset.replace('_','-')}}}", r"\begin{tabular}{lrrrrrrr}", r"\toprule", r"Method & $\tau$ & P & R & F1 & AP & FP & FN \\", r"\midrule"]
         for run in runs:
             m = run["metrics"]
-            lines.append(model_name(run["model"]) + " & " + " & ".join(f"{m[k]*100:.2f}" for k in ("precision", "recall", "f1_score", "pr_auc_average_precision")) + f" & {m['false_positives']:,} & {m['false_negatives']:,}" + r" \\")
+            threshold = m.get("decision_threshold", m.get("frozen_validation_threshold"))
+            if threshold is None or m.get("threshold_was_optimized_on_test") is not False:
+                raise ValueError(f"Missing frozen validation-threshold provenance: {run['source']}")
+            lines.append(model_name(run["model"]) + f" & {threshold:.6f} & " + " & ".join(f"{m[k]*100:.2f}" for k in ("precision", "recall", "f1_score", "pr_auc_average_precision")) + f" & {m['false_positives']:,} & {m['false_negatives']:,}" + r" \\")
         lines += [r"\bottomrule", r"\end{tabular}", r"\end{table}"]
         (GENERATED / f"results_{dataset}.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    split_lines = [r"\begin{table}[htbp]\centering\small", r"\caption{Evaluated row counts in the common algorithm's chronological partitions. Elliptic counts include labeled nodes only.}", r"\label{tab:split-counts}", r"\begin{tabular}{lrrrr}\toprule", r"Setting & Train & Validation & Test & Test positives \\\midrule"]
+    split_lines = [r"\begin{table}[htbp]\centering\footnotesize", r"\setlength{\tabcolsep}{3pt}", r"\caption{Row counts ($n$) and positive counts ($+$) in every chronological partition. Elliptic counts include labeled nodes only.}", r"\label{tab:split-counts}", r"\begin{tabular}{lrrrrrr}\toprule", r"Setting & Train $n$ & Train $+$ & Val. $n$ & Val. $+$ & Test $n$ & Test $+$ \\\midrule"]
     for dataset, name in SETTINGS.items():
         run = latest[(dataset, "risk_rules")]
         conf = read(ROOT / run["source"]).get("id")
         config = read(ROOT / "dashboard_runs" / conf / "artifacts/risk_config.json")
-        sizes = [config["splits"][s]["rows"] for s in ("train", "validation", "test")]
-        split_lines.append(name + " & " + " & ".join(f"{v:,}" for v in sizes) + f" & {run['metrics']['test_fraud_rows']:,}" + r" \\")
+        sizes = [config["splits"][s][k] for s in ("train", "validation", "test") for k in ("rows", "fraud_rows")]
+        split_lines.append(name + " & " + " & ".join(f"{v:,}" for v in sizes) + r" \\")
     split_lines += [r"\bottomrule\end{tabular}\end{table}"]
     (GENERATED / "split_counts.tex").write_text("\n".join(split_lines) + "\n", encoding="utf-8")
     snapshot = {"generated_utc": datetime.now(timezone.utc).isoformat(), "selection": "latest completed run per dataset/model; no best-test-run selection", "runs": list(latest.values())}

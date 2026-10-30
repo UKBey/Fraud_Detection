@@ -30,7 +30,11 @@ and artifacts, and expose evaluation through a local dashboard. Established
 models provide reference points, while the common algorithm provides an
 inspectable method whose scoring procedure is shared across datasets.
 
+\ifdefined\introbackgroundonly
+\subsection{Scope and research questions}
+\else
 \subsection{Scope, questions and current findings}
+\fi
 The work considers offline experiments. It asks whether a shared scoring
 procedure can be reused through dataset adapters, how its errors compare with
 existing models on the same test periods, and how performance changes under a
@@ -38,8 +42,17 @@ temporal regime shift. Real-time blocking, production banking integration and
 classification of newly uploaded unlabeled files are outside the implemented
 scope.
 
-The current risk algorithm achieved F1 values of 0.5713, 0.2949 and 0.8576 on
-PAYSim, IEEE-CIS and pre-change Elliptic, respectively. Its F1 fell to 0.0085
+\ifdefined\introbackgroundonly
+Comparisons must state feature availability, class handling and threshold
+selection. A shared interface does not imply identical tasks or equal
+predictive performance across datasets.
+
+This submission presents the introduction and technical background.
+Section~\ref{sec:background_study} introduces the datasets, model families,
+evaluation principles and relevant prior work.
+\else
+The current risk algorithm achieved F1 values of 57.13\%, 29.49\% and 85.76\% on
+PAYSim, IEEE-CIS and pre-change Elliptic, respectively. Its F1 fell to 0.85\%
 after the Elliptic change point. These development results motivate careful
 analysis of feature access and temporal robustness rather than a claim that
 one method is best for every dataset.
@@ -48,4 +61,5 @@ Section~\ref{sec:background_study} introduces the data and methods.
 Sections~\ref{sec:motivation} and~\ref{sec:objectives} describe requirements and
 the implemented design. Section~\ref{sec:experiments} presents recorded results
 and limitations, followed by the conclusion in Section~\ref{sec:conclusion}.
+\fi
 \clearpage

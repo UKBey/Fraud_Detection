@@ -12,8 +12,9 @@ alternative approaches to numerical and categorical attributes. Their local
 performance is established experimentally, not inferred from complexity alone.
 
 GraphSAGE constructs representations by aggregating neighborhood
-information~\cite{hamilton2017graphsage}. The project also includes GCN and GAT
-for Elliptic. In PAYSim, historical edges connect account identifiers. In
+information~\cite{hamilton2017graphsage}. The project also includes graph
+convolutional networks (GCN) and graph attention networks (GAT) for Elliptic.
+In PAYSim, historical edges connect account identifiers. In
 IEEE-CIS, relations are constructed from card, device and email-domain proxies;
 these do not identify unique people or devices. An Elliptic node represents a
 transaction rather than an account. These distinctions affect what graph
@@ -53,8 +54,31 @@ risk score is not automatically a calibrated probability of fraud.
 
 \subsection{Position of the proposed implementation}
 The common algorithm is an engineering baseline based on smoothed
-class-conditional feature evidence. It is compared with established models;
-the implementation is not presented as a theoretically novel classifier.
+class-conditional feature evidence. Its binned log-likelihood ratios are
+closely related to weight-of-evidence (WoE) transformations used in credit
+scorecards~\cite{violante2019woe}, with a sign convention in which positive
+evidence favors fraud. The class-conditional frequency estimates are also
+related to discrete Naive Bayes~\cite{mitchell2020bayes}. However, this score
+uses clipped ratios and a total-variation-weighted mean, without the class
+prior log odds and sum of log-likelihood ratios used to compute the standard
+Naive Bayes posterior log odds.
+It should therefore be described as a WoE-like evidence score, not as a
+standard Naive Bayes posterior or a theoretically novel classifier.
 Published benchmark scores are not inserted into local result tables because
 their feature sets, splits and evaluation procedures differ.
+
+\subsection{Prior work on the evaluated datasets}
+Sun et al. compare Random Forest, XGBoost, logistic regression and Isolation
+Forest on PAYSim using chronological evaluation and adaptive
+thresholds~\cite{sun2026paysim}. This motivates reporting feature availability
+and threshold policy alongside performance. For IEEE-CIS, the competition
+solution published by the No Fosters for Fraudsters team combines LightGBM
+and CatBoost models through stacking~\cite{kovalev2019ieee}; it is an
+author-published implementation rather than a peer-reviewed comparison with
+our chronological holdout. Weber et al. compare logistic regression, Random
+Forest, MLP and GCN on Elliptic, finding strong Random Forest performance and
+highlighting a post-step-43 disruption~\cite{weber2019elliptic}. These works
+support investigating both trees and graph approaches. Their published scores
+cannot be equated with ours because inputs, temporal partitions and selection
+procedures are not identical.
 \clearpage

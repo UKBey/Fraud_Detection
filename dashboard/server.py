@@ -53,10 +53,12 @@ MODELS = {
     "elliptic_gcn": ("Elliptic GCN", None),
     "elliptic_gat": ("Elliptic GAT", None),
     "risk_rules": ("Ortak Referans Risk Algoritması", None),
+    "fixed_rules": ("Sabit Kurallı Fraud Modeli · Eğitimsiz", None),
 }
 SAGE_PYTHON = ROOT / ".venv-graphsage-runall" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 IEEE_PYTHON = ROOT / ".venv-ieee" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 ARTIFACTS = {
+    "fixed_rules": ("", "fixed_validation_metrics.json", "fixed_training_history.json", "fixed_rule_model.json", None),
     "risk_rules": ("", "risk_validation_metrics.json", "risk_training_history.json", "risk_model.json", None),
     "full": ("baseline_models", "validation_metrics.json", "training_history.json", "xgboost_baseline.json", None),
     "no_balance": ("no_balance_models", "xgboost_no_balance_validation_metrics.json", "xgboost_no_balance_training_history.json", "xgboost_no_balance_model.json", None),
@@ -158,11 +160,15 @@ def validate(payload):
     if model not in MODELS:
         raise ValueError("Geçersiz model")
     model_dataset = "ieee_cis" if model.startswith("ieee_") else "elliptic" if model.startswith("elliptic_") else "paysim"
-    if model != "risk_rules" and payload["dataset"] != model_dataset and not (model_dataset == "elliptic" and payload["dataset"] == "elliptic_pre"):
+    if model not in ("risk_rules", "fixed_rules") and payload["dataset"] != model_dataset and not (model_dataset == "elliptic" and payload["dataset"] == "elliptic_pre"):
         raise ValueError("Bu model seçili veri kümesini desteklemiyor.")
     p = payload.get("parameters", {})
     if not isinstance(p, dict):
         raise ValueError("Geçersiz parametreler")
+    if model == "fixed_rules":
+        if p.get("device", "cpu") != "cpu" or set(p) - {"device"}:
+            raise ValueError("Sabit kurallar CPU kullanır; eğitim veya eşik optimizasyonu parametresi kabul etmez.")
+        return model, {"device": "cpu"}
     if model == "risk_rules":
         if p.get("device", "cpu") != "cpu":
             raise ValueError("Referans risk algoritması CPU kullanır.")
@@ -219,7 +225,7 @@ def details(record):
     directory = artifact_dir(record)
     _, validation_name, history_name, model_name, importance_name = ARTIFACTS[record["model"]]
     validation_path, history_path = directory / validation_name, directory / history_name
-    config_name = "risk_config.json" if record["model"] == "risk_rules" else "elliptic_config.json" if record["model"].startswith("elliptic_") else {"full": "feature_configuration.json", "no_balance": "xgboost_no_balance_feature_configuration.json",
+    config_name = "fixed_config.json" if record["model"] == "fixed_rules" else "risk_config.json" if record["model"] == "risk_rules" else "elliptic_config.json" if record["model"].startswith("elliptic_") else {"full": "feature_configuration.json", "no_balance": "xgboost_no_balance_feature_configuration.json",
                    "behavioral": "behavioral_feature_list.json", "graph": "graph_feature_list.json", "graphsage": "graphsage_config.json",
                    "ieee_xgboost": "ieee_config.json", "ieee_logistic": "ieee_config.json", "ieee_forest": "ieee_config.json",
                    "ieee_behavioral": "ieee_config.json", "ieee_graph": "ieee_config.json", "ieee_graphsage": "ieee_config.json",
@@ -234,7 +240,7 @@ def details(record):
     if importance_name and (directory / importance_name).is_file():
         with (directory / importance_name).open(encoding="utf-8", newline="") as stream:
             result["importance"] = sorted(list(csv.DictReader(stream)), key=lambda row: float(row["gain"]), reverse=True)[:20]
-    elif record["model"] not in ("risk_rules", "graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat") and (directory / model_name).is_file():
+    elif record["model"] not in ("risk_rules", "fixed_rules", "graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat") and (directory / model_name).is_file():
         try:
             import xgboost as xgb
             model = xgb.Booster()
@@ -275,14 +281,14 @@ def job_system(record):
                 epoch, done, total = matches[-1]
                 value = (int(epoch) - 1 + int(done.replace(',', '')) / int(total.replace(',', ''))) / record["parameters"]["epochs"]
                 result["progress"] = min(1, value)
-            elif record["model"] not in ("risk_rules", "graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat"):
+            elif record["model"] not in ("risk_rules", "fixed_rules", "graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat"):
                 rounds = re.findall(r"\[(\d+)\]\s+train-", content)
                 if rounds:
                     result["progress"] = min(1, (int(rounds[-1]) + 1) / record["parameters"]["rounds"])
     return result
 
 
-def find_model_python():
+def find_model_python(packages="numpy, pandas, xgboost, sklearn"):
     """Use the server interpreter, or its base Python when a venv lacks ML packages."""
     base = Path(sys.base_prefix) / ("python.exe" if os.name == "nt" else "bin/python3")
     candidates = dict.fromkeys((Path(sys.executable), base))
@@ -291,7 +297,7 @@ def find_model_python():
             continue
         try:
             check = subprocess.run(
-                [str(candidate), "-c", "import numpy, pandas, xgboost, sklearn"],
+                [str(candidate), "-c", "import " + packages],
                 capture_output=True, timeout=30, check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -299,7 +305,7 @@ def find_model_python():
                 return candidate
         except (OSError, subprocess.SubprocessError):
             continue
-    raise ValueError("Uygun Python bulunamadı: numpy, pandas, xgboost ve scikit-learn aynı ortamda kurulu olmalı.")
+    raise ValueError(f"Uygun Python bulunamadı: {packages} aynı ortamda kurulu olmalı.")
 
 
 def start_job(payload):
@@ -313,7 +319,7 @@ def start_job(payload):
         raise ValueError("Elliptic için özellik, sınıf ve bağlantı dosyaları datasets/eliptic altında gerekli.")
     boosting = model in ("ieee_catboost", "ieee_lightgbm", "ieee_lightgbm_extended", "paysim_catboost", "paysim_lightgbm", "elliptic_catboost", "elliptic_lightgbm")
     gnn = model in ("graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat")
-    python = SAGE_PYTHON if gnn else IEEE_PYTHON if boosting else find_model_python()
+    python = find_model_python("numpy, pandas, sklearn") if model == "fixed_rules" else SAGE_PYTHON if gnn else IEEE_PYTHON if boosting else find_model_python()
     if gnn and not python.is_file():
         raise ValueError("GraphSAGE ortamı yok; önce gnn_test.ipynb ortam kontrolü adımını çalıştırın.")
     if boosting and not python.is_file():
@@ -380,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.response(403, {"error": "Invalid host"})
         path = urlsplit(self.path).path
         if path == "/api/session":
-            return self.response(200, {"token": TOKEN, "models": [{"id": k, "name": v[0], "dataset": "ieee_cis" if k.startswith("ieee_") else "elliptic" if k.startswith("elliptic_") else "paysim", **({"datasets": ["paysim", "ieee_cis", "elliptic", "elliptic_pre"]} if k == "risk_rules" else {"datasets": ["elliptic", "elliptic_pre"]} if k.startswith("elliptic_") else {})} for k, v in MODELS.items()],
+            return self.response(200, {"token": TOKEN, "models": [{"id": k, "name": v[0], "dataset": "ieee_cis" if k.startswith("ieee_") else "elliptic" if k.startswith("elliptic_") else "paysim", **({"datasets": ["paysim", "ieee_cis", "elliptic", "elliptic_pre"]} if k in ("risk_rules", "fixed_rules") else {"datasets": ["elliptic", "elliptic_pre"]} if k.startswith("elliptic_") else {})} for k, v in MODELS.items()],
                                        "datasets": [{"id": "paysim", "name": "PAYSim - temporal split", "ready": True},
                                                     {"id": "ieee_cis", "name": "IEEE-CIS - temporal holdout", "ready": (ROOT / "datasets/ieee_cis/train_transaction.csv").is_file()},
                                                     *[{"id": dataset, "name": name, "ready": all((ROOT / "datasets/eliptic" / file).is_file() for file in ("elliptic_txs_features.csv", "elliptic_txs_classes.csv", "elliptic_txs_edgelist.csv"))} for dataset, name in (("elliptic_pre", "Elliptic - 43 öncesi"), ("elliptic", "Elliptic - 43 sonrası stres testi"))]]})

@@ -5,12 +5,10 @@ risk scoring procedure and dashboard workflow. The same scoring code is used
 for each dataset, while the adapters define the available input representation.
 
 \subsection{Architecture and responsibilities}
-Figure~\ref{fig:architecture} summarizes the system. A browser interface sends
-requests to a local Python HTTP service. The service validates the selected
-dataset, detector and parameters, then launches a worker process. The worker
-loads the relevant adapter, fits the method, selects a threshold and writes
-artifacts to its own experiment directory. The interface retrieves status,
-logs, resource summaries and evaluation results from the service.
+Figure~\ref{fig:architecture} summarizes the system. A local Python HTTP service
+validates browser requests and launches workers. Each worker loads an adapter,
+fits the detector, selects a threshold and saves experiment artifacts. The
+interface retrieves status, logs, resource summaries and evaluation results.
 
 \begin{figure}[htbp]
 \centering
@@ -20,40 +18,34 @@ feeds a shared scoring interface or a compatible baseline.}
 \label{fig:architecture}
 \end{figure}
 
-The principal responsibilities are deliberately separated. The adapter handles
-column selection, chronological masks, class interpretation and display
-context. The scoring module receives numerical feature arrays and training
-labels; it has no dataset-name branch. The experiment layer selects the
-threshold and saves metrics. The dashboard displays results without silently
-replacing the recorded decision policy when a slider is moved.
+Adapters handle columns, chronological masks, labels and display context.
+The scoring module receives numerical arrays and training labels without a
+dataset-name branch. The experiment layer selects thresholds and saves
+metrics; dashboard sliders leave the recorded policy unchanged.
 
 \subsection{Dataset adapters and feature availability}
-The common algorithm uses log-transformed transaction amount, log-transformed
-sender balance before the transaction, and train-fitted transaction-type
-indicators for PAYSim. It does not use post-transaction balances. The IEEE-CIS
-adapter selects available amount, distance, C and D fields and train-fitted
-product-type indicators. Its feature set is smaller than that of the extended
-LightGBM experiment. The Elliptic adapter supplies 93 local numerical fields;
-the time-step field is used for splitting rather than as a predictor.
+PAYSim uses log amount, log prior sender balance and train-fitted type
+indicators, excluding post-transaction balances. IEEE-CIS uses amount,
+distance, C and D fields and product indicators, fewer inputs than Extended
+LightGBM. Elliptic supplies 93 local numeric fields; step defines partitions
+rather than a predictor. Table~\ref{tab:protocols} details baseline inputs.
 
-The adapters retain context such as time, transaction type and amount when
-available. Elliptic's anonymized features do not provide a directly
-interpretable amount or type; those values are left unavailable instead of
-being fabricated. Elliptic unknown labels are excluded from the common
-algorithm's supervised fitting, threshold selection and evaluation.
+Adapters retain available time, type and amount context. Elliptic's
+anonymized data supplies no interpretable amount or type, so these remain
+unavailable. Unknown labels are excluded from supervised fitting, threshold
+selection and evaluation.
 
-The same algorithm therefore means a shared scoring procedure, not a shared
-semantic feature schema or a single fitted model for all datasets. A separate
-reference and threshold are fitted for each evaluation setting. Input-feature
-differences must be considered when comparing the resulting scores with other
-methods.
+Each setting fits its own reference and threshold. Sharing the scoring
+procedure does not imply a shared semantic schema or one fitted model across
+datasets; feature differences still affect comparisons.
 
 \subsection{Common risk algorithm: version 2}
 Let $x=(x_1,\ldots,x_d)$ be a numerical transaction representation and
 $y\in\{0,1\}$ its training label. For feature $j$, unique empirical quantiles at
-levels $0.1,0.2,\ldots,0.9$ are computed from finite, normal training values.
+levels $0.1,0.2,\ldots,0.9$ are computed from finite values in legitimate
+(class $y=0$) training examples; no Gaussian-distribution assumption is made.
 They define ordered bins. An additional bin represents missing or non-finite
-values. A feature with no finite normal training values is omitted.
+values. A feature with no finite legitimate-class training values is omitted.
 
 Let $n_{cjb}$ denote the number of training examples from class $c$ assigned to
 bin $b$, $N_c$ the class count and $B_j$ the number of bins. Additive smoothing
@@ -77,12 +69,16 @@ For bin assignment $b_j(x_j)$, the combined evidence is
  \label{eq:score}
 \end{equation}
 If every usable feature has zero weight, the implementation returns $s(x)=0.5$.
+Since $w_j\geq0$ and $e_{jb}\in[-5,5]$, their weighted mean satisfies
+$z(x)\in[-5,5]$. Thus $s(x)\in[0.00669,0.99331]$; the additional
+$[-20,20]$ clip retained in the code and Equation~\ref{eq:score} is redundant
+for the current evidence bounds.
 The logistic transformation bounds the score; it does not establish probability
 calibration. Feature dependencies are not modeled explicitly, and correlated
 fields can contribute overlapping evidence. This limits the interpretation of
 the score as independent statistical evidence.
 
-Version 1 used absolute deviation from normal training examples and combined
+Version 1 used absolute deviation from legitimate training examples and combined
 the highest feature-percentile deviations. Version 2 uses both labeled classes
 to distinguish unusual legitimate behavior from feature values associated with
 fraud. Historical runs retain their original method configuration and results.
@@ -105,8 +101,8 @@ The principal threshold-dependent measures are
  P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad
  F_1=\frac{2TP}{2TP+FP+FN}.
 \end{equation}
-Zero-denominator precision or recall is reported as zero. AP and ROC-AUC are
-also saved. The dashboard slider recomputes threshold-dependent measures from
+Zero-denominator precision or recall is reported as zero. AP is also reported.
+The dashboard slider recomputes threshold-dependent measures from
 the stored test scores and labels; it does not retrain the detector or rewrite
 the experiment. Using slider outcomes to choose future configurations still
 introduces test-driven development bias.

@@ -7,13 +7,16 @@ experiment artifacts and a dashboard were combined to support reproducible
 development. Threshold exploration was provided without retraining or changing
 the stored experiment policy.
 
-The shared-interface objective was achieved: one scoring procedure was fitted
-and evaluated in all four settings. Predictive success was uneven. Algorithm
-version 2 achieved F1 0.5713 on PAYSim, 0.2949 on IEEE-CIS and 0.8576 on Elliptic
-before step 43, but only 0.0085 on the post-change stress period. Stronger
+The common scoring procedure was fitted and evaluated in all four settings.
+Predictive success was uneven. Algorithm
+version 2 achieved F1 57.13\% on PAYSim, 29.49\% on IEEE-CIS and 85.76\% on Elliptic
+before step 43, but only 0.85\% on the post-change stress period. Stronger
 recorded baselines remained available for PAYSim and IEEE-CIS. On pre-change
 Elliptic, the common algorithm had higher threshold-specific F1 than the
 recorded Random Forest while Random Forest retained higher AP.
+An additional PAYSim experiment kept exactly the common adapter's seven
+columns and achieved XGBoost F1 81.80\%, versus common v2 at 57.13\%.
+Thus feature access alone does not explain the PAYSim gap.
 
 The strengths of the work are its explicit dataset handling, inspectable
 scoring rules, retained experiment history and reporting of failures as well
@@ -25,7 +28,7 @@ a universally superior detector.
 
 Future work should add inference for unlabeled input files using stored
 preprocessing, examine calibration and investigation-budget policies, and
-study drift using rolling chronological evaluation. Controlled feature
+study drift using rolling chronological evaluation. Further feature
 ablations and repeated seeds would help separate the contribution of the
 algorithm from that of its inputs. Real-time deployment additionally requires
 feature-availability verification, operational validation and stronger

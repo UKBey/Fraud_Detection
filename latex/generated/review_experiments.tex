@@ -1,0 +1,23 @@
+\paragraph{Feature-matched PAYSim experiment.}
+
+An additional report-only XGBoost run used exactly the common adapter's seven columns: log amount, log prior sender balance and five type indicators. It used all the same chronological rows, train-only positive-class weighting, seed 42, depth 6, learning rate 0.05, at most 300 boosting rounds and 50-round validation early stopping. Validation selected all 300 rounds and the F1 threshold; test outcomes were not used to retune this configuration.
+
+\begin{table}[htbp]\centering\small
+
+\caption{PAYSim feature-matched comparison. Metrics are percentages. This additional XGBoost run is separate from the dashboard snapshot.}\label{tab:feature-control}
+
+\begin{tabular}{lrrrrr}\toprule Method & $\tau$ & F1 & AP & FP & FN \\\midrule
+
+Common risk v2 & 0.684156 & 57.13 & 35.57 & 396 & 593 \\
+
+XGBoost, matched inputs & 0.982242 & 81.80 & 94.55 & 47 & 353 \\
+
+\bottomrule\end{tabular}\end{table}
+
+The higher XGBoost F1 and AP show that the PAYSim gap is not explained solely by balance availability. This is a feature control, not a repeated-seed study or equal-compute comparison; the models use different training procedures and may benefit differently from their budgets.
+
+\paragraph{Conditional uncertainty on pre-change Elliptic.}
+
+Saved common-v2 and Random Forest predictions were paired by transaction ID and checked for identical labels. A paired time-step cluster bootstrap resampled the eight test steps (35--42) with replacement 5,000 times, using seed 20261029, and recomputed pooled F1. The 95\% percentile intervals were [79.49, 90.45]\% for common v2 and [77.25, 89.40]\% for Random Forest. The interval for the paired F1 difference was [0.08, 4.30] percentage points.
+
+These intervals are conditional on the fitted models and frozen thresholds. Eight time-step clusters are assumed exchangeable; cross-step dependence may remain. Training-seed variability and test-driven selection are not covered, so the intervals do not establish general superiority.

@@ -1,0 +1,58 @@
+{
+  "diagnostics": {
+    "paysim_lightgbm": {
+      "source": "dashboard_runs\\20261028T234947-207e3908\\artifacts\\test_predictions.csv",
+      "unique_scores": 4,
+      "score_min": 0.000904150695862,
+      "score_max": 1.0,
+      "scores_equal_one": 3765,
+      "recomputed_ap": 0.33201670165949504,
+      "recomputed_precision": 0.3322709163346614,
+      "threshold": 1.0,
+      "best_iteration": 1
+    },
+    "paysim_forest": {
+      "source": "dashboard_runs\\20261028T234941-69436d3a\\artifacts\\test_predictions.csv",
+      "unique_scores": 9076,
+      "score_min": 0.0,
+      "score_max": 0.9999796386023851,
+      "scores_equal_one": 0,
+      "recomputed_ap": 0.964581790578498,
+      "recomputed_precision": 0.9646017699115044,
+      "threshold": 0.7744481861823402,
+      "best_iteration": null
+    }
+  },
+  "uncertainty": {
+    "method": "paired non-overlapping time-step cluster percentile bootstrap",
+    "replicates": 5000,
+    "seed": 20261029,
+    "steps": [
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42
+    ],
+    "risk_f1_95": [
+      0.7949101796407185,
+      0.9044740024183797
+    ],
+    "forest_f1_95": [
+      0.7725075397685833,
+      0.8940201302545885
+    ],
+    "risk_minus_forest_f1_95": [
+      0.0008341092951091866,
+      0.042996981895245014
+    ],
+    "run_ids": [
+      "20261029T152757-4170a96d",
+      "20261029T104523-a039b8f8"
+    ],
+    "limitations": "Eight exchangeable time-step clusters; conditional on fitted models and thresholds. Does not measure training-seed variation, dependence between steps, or selection bias."
+  }
+}

@@ -1,22 +1,22 @@
 \begin{table}[htbp]
-\centering\small
+\centering\footnotesize
 \setlength{\tabcolsep}{3pt}
-\caption{Recorded test results for IEEE-CIS. P, R, F1 and AP are percentages.}
+\caption{Recorded test results for IEEE-CIS. P, R, F1 and AP are percentages; $\tau$ is selected by validation F1. No-skill AP reference (test prevalence): 3.48\%.}
 \label{tab:results-ieee-cis}
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{lrrrrrrr}
 \toprule
-Method & P & R & F1 & AP & FP & FN \\
+Method & $\tau$ & P & R & F1 & AP & FP & FN \\
 \midrule
-CatBoost & 61.37 & 47.10 & 53.29 & 52.53 & 914 & 1,631 \\
-LightGBM & 56.32 & 44.96 & 50.00 & 48.15 & 1,075 & 1,697 \\
-Extended LightGBM & 60.74 & 42.46 & 49.98 & 50.08 & 846 & 1,774 \\
-Behavioral XGBoost & 49.13 & 43.27 & 46.02 & 47.00 & 1,381 & 1,749 \\
-Behavioral + Graph & 48.54 & 43.63 & 45.95 & 47.69 & 1,426 & 1,738 \\
-Random Forest & 52.04 & 41.00 & 45.86 & 45.18 & 1,165 & 1,819 \\
-XGBoost & 47.35 & 44.05 & 45.64 & 47.61 & 1,510 & 1,725 \\
-GraphSAGE & 30.02 & 36.39 & 32.90 & 29.68 & 2,616 & 1,961 \\
-Common risk v2 & 25.59 & 34.80 & 29.49 & 20.59 & 3,120 & 2,010 \\
-Logistic regression & 19.50 & 30.36 & 23.74 & 16.99 & 3,865 & 2,147 \\
+CatBoost & 0.826783 & 61.37 & 47.10 & 53.29 & 52.53 & 914 & 1,631 \\
+LightGBM & 0.654526 & 56.32 & 44.96 & 50.00 & 48.15 & 1,075 & 1,697 \\
+Extended LightGBM & 0.677107 & 60.74 & 42.46 & 49.98 & 50.08 & 846 & 1,774 \\
+Behavioral XGBoost & 0.606208 & 49.13 & 43.27 & 46.02 & 47.00 & 1,381 & 1,749 \\
+Behavioral + Graph & 0.669810 & 48.54 & 43.63 & 45.95 & 47.69 & 1,426 & 1,738 \\
+Random Forest & 0.731288 & 52.04 & 41.00 & 45.86 & 45.18 & 1,165 & 1,819 \\
+XGBoost & 0.710393 & 47.35 & 44.05 & 45.64 & 47.61 & 1,510 & 1,725 \\
+GraphSAGE & 0.856580 & 30.02 & 36.39 & 32.90 & 29.68 & 2,616 & 1,961 \\
+Common risk v2 & 0.625288 & 25.59 & 34.80 & 29.49 & 20.59 & 3,120 & 2,010 \\
+Logistic regression & 0.873699 & 19.50 & 30.36 & 23.74 & 16.99 & 3,865 & 2,147 \\
 \bottomrule
 \end{tabular}
 \end{table}

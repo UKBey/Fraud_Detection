@@ -1,0 +1,65 @@
+\subsection{Baseline definitions and decision policies}
+Table~\ref{tab:protocols} defines the names used in the result tables. All
+reported baselines, as well as common v2, maximize validation F1 to select a
+threshold and freeze it for the test period. Result tables include the recorded
+numeric thresholds (rounded to six decimals). Full PAYSim XGBoost uses the
+saved validation threshold rounded to six decimals during evaluation.
+Extreme test precision or recall does not imply a fixed 0.5 threshold.
+
+In the table, W denotes a positive-class loss multiplier
+$N_0^{\rm train}/N_1^{\rm train}$ (\path{scale_pos_weight}, CatBoost class
+weights, or weighted binary cross entropy). B denotes scikit-learn's
+\path{class_weight=balanced}, giving the same relative class-weight ratio.
+E denotes the common algorithm's empirical class-conditional frequencies and
+smoothing, without resampling or a class-weighted training loss. V denotes
+validation-F1 threshold selection. No listed run uses SMOTE or undersampling.
+
+\begingroup\small
+\setlength{\tabcolsep}{4pt}
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{6.5cm}p{1.0cm}p{1.6cm}}
+\caption{Model inputs, class handling and threshold policy. The same Elliptic
+feature definitions apply in both chronological settings.}\label{tab:protocols}\\
+\toprule Method & Input features & Class & Threshold \\\midrule
+\endfirsthead
+\toprule Method & Input features & Class & Threshold \\\midrule
+\endhead
+\bottomrule\endfoot
+\multicolumn{4}{l}{\textbf{PAYSim}}\\
+Full XGBoost & Step, amount, type indicators and all four pre/post balance fields & W & V\\
+No-balance XGBoost & Step, amount and type indicators; no balances & W & V\\
+Behavioral XGBoost & No-balance inputs plus 20 strict-prior account history features & W & V\\
+Behavioral + Graph & Behavioral inputs plus 30 strict-prior graph summary features & W & V\\
+GraphSAGE & Scaled log amount, type indicators and scaled step; strict-prior account graph; constant node input & W & V\\
+Logistic / Random Forest & Full balance inputs with type indicators & B & V\\
+CatBoost / LightGBM & Full balance inputs with native categorical type & W & V\\
+Common risk v2 & Log amount, log prior sender balance and five type indicators (7 columns) & E & V\\
+\multicolumn{4}{l}{\textbf{IEEE-CIS}}\\
+XGBoost / CatBoost / LightGBM & 53 transaction fields: time, amount, product, card, address, distance, email, C, D and M fields & W & V\\
+Logistic / Random Forest & The same 53 transaction fields & B & V\\
+Behavioral XGBoost & 53 fields plus strict-prior card count and cumulative amount (55) & W & V\\
+Behavioral + Graph & Behavioral inputs plus prior peer and card--peer counts (57) & W & V\\
+GraphSAGE & 57 transaction attributes and strict-prior card--peer graph; constant node input & W & V\\
+Extended LightGBM & 438 fields, adding V fields, joined identity fields, strict-history and derived attributes & W & V\\
+Common risk v2 & Amount, distance, C and D fields plus product indicators (37 columns) & E & V\\
+\multicolumn{4}{l}{\textbf{Elliptic (both settings)}}\\
+XGBoost / CatBoost / LightGBM & 93 supplied local numeric features; step excluded & W & V\\
+Logistic / Random Forest & The same 93 local numeric features & B & V\\
+Graph + XGBoost & 93 local features plus same-step snapshot in/out degrees (95) & W & V\\
+GraphSAGE / GCN / GAT & 93 local features plus bidirectional snapshot topology & W & V\\
+Common risk v2 & The same 93 local numeric features & E & V\\
+\end{longtable}
+\endgroup
+
+The sender's pre/post balances are \emph{oldbalanceOrg} and
+\emph{newbalanceOrig}; the receiver's are \emph{oldbalanceDest} and
+\emph{newbalanceDest}.
+The 20 behavioral features describe prior counts, amounts, counterparties,
+elapsed time and windowed activity; the 30 graph summaries describe prior
+degrees, weighted flows, pair histories and fan-in/fan-out. Their complete
+names are retained in the feature metadata. IEEE-CIS card and peer keys are
+proxies, as defined in Section~\ref{sec:background_study}.
+
+Elliptic's 72 supplied aggregate numeric fields and the step predictor are
+excluded from all listed models. Thus common v2 and Random Forest use the
+same 93 input columns in their pre-change comparison. Snapshot graph models
+add topology rather than silently using all 165 numeric fields.

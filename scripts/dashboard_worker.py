@@ -30,6 +30,9 @@ def execute(run_dir, record):
     if model == "risk_rules":
         from train_risk_algorithm import train
         return train(out, record["dataset"], threshold=params.get("threshold"))
+    if model == "fixed_rules":
+        from run_fixed_rules import run
+        return run(out, record["dataset"], evaluate=True)
     if model.startswith("elliptic_"):
         from train_elliptic import train
         return train(out, params, model, dataset=record["dataset"])
@@ -160,7 +163,7 @@ def main():
         metrics = json.loads(metric_path.read_text(encoding="utf-8"))
         if metrics.get("split") != "test" or not all(key in metrics for key in ("f1_score", "precision", "recall")):
             raise ValueError("Final test metrics are incomplete.")
-        if record["model"] != "risk_rules" and not record["model"].startswith(("ieee_", "elliptic_")):
+        if record["model"] not in ("risk_rules", "fixed_rules") and not record["model"].startswith(("ieee_", "elliptic_")):
             save_predictions(run_dir, record["model"], metrics)
         record.update(status="completed", metrics=metrics, metrics_file=str(metric_path.relative_to(run_dir)))
     except BaseException as error:

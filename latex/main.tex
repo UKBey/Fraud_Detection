@@ -1,7 +1,15 @@
 \documentclass[a4paper, titlepage, 12pt]{article}
 \usepackage[left=3cm, right=3cm, top=4cm, bottom=4cm]{geometry}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{times}
+\else
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf,
+    ItalicFont=texgyretermes-italic.otf,BoldItalicFont=texgyretermes-bolditalic.otf]
+\fi
 \usepackage{color}
 \usepackage{caption}
 \usepackage{subcaption}
@@ -10,17 +18,18 @@
 \usepackage{graphicx}
 \usepackage[square,sort,comma,numbers]{natbib}
 \usepackage{booktabs}
-\usepackage{times}
 \usepackage{amsmath,amssymb}
 \usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{placeins}
 \usepackage{microtype}
 \setlength{\emergencystretch}{2em}
 \graphicspath{{images/}}
 
 % Confirm the following cover fields with the project team before submission.
 \newcommand{\projecttitle}{Financial Fraud Detection and Risk Scoring}
-\newcommand{\projectauthors}{B211202551 -- Ukbe Taha \c{S}ahinkaya\\ B221202061 -- T\"urkbey Yoz\c{c}u\\ B221202063 -- Yi\u{g}it \c{S}eker}
-\newcommand{\projectsupervisor}{Prof.~Dr.~Devrim AKG\"UN}
+\newcommand{\projectauthors}{B211202551 -- Ukbe Taha Şahinkaya\\ B221202061 -- Türkbey Yozçu\\ B221202063 -- Yiğit Şeker}
+\newcommand{\projectsupervisor}{Prof.~Dr.~Devrim AKGÜN}
 \newcommand{\projectsemester}{2026--2027 Fall Semester}
 
 
@@ -53,6 +62,24 @@ FACULTY OF COMPUTER AND INFORMATION SCIENCES}}\\
 \end{titlepage}
 % END TITLE PAGE-----------------------------------------------------------------------
 \hypersetup{pageanchor=true}
+\ifdefined\introbackgroundonly
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{List of Figures}
+\listoffigures
+\noindent No figures are included in this preliminary submission.
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{List of Tables}
+\listoftables
+\noindent No tables are included in this preliminary submission.
+\clearpage
+\pagenumbering{arabic}
+\input{sections/1_introduction}
+\input{sections/2_background_study}
+\else
 \pagenumbering{roman}
 
 \input{sections/preface}
@@ -76,8 +103,13 @@ FACULTY OF COMPUTER AND INFORMATION SCIENCES}}\\
 \input{sections/4_proposed_model}
 \input{sections/5_experiments}
 \input{sections/6_conclusion}
+\fi
 
 \clearpage
+\ifdefined\introbackgroundonly
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\fi
 \bibliographystyle{ieeetr}
 \bibliography{references}
 
