@@ -8,7 +8,9 @@ _CACHE = {}
 
 def profile(root, dataset):
     root = Path(root)
-    paths = ([root / "time_splits" / f"{name}.csv" for name in ("train", "validation", "test")] if dataset == "paysim" else
+    if dataset == 'paysim_no_balance':
+        dataset = 'paysim'
+    paths = ([root / "output/data/paysim/splits" / f"{name}.csv" for name in ("train", "validation", "test")] if dataset == "paysim" else
              [root / "datasets/ieee_cis/train_transaction.csv"] if dataset == "ieee_cis" else
              [root / "datasets/eliptic/elliptic_txs_classes.csv", root / "datasets/eliptic/elliptic_txs_features.csv"])
     if not all(path.is_file() for path in paths):

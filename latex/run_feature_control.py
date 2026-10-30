@@ -9,9 +9,9 @@ from sklearn.metrics import precision_recall_curve
 import xgboost as xgb
 
 BASE = Path(__file__).resolve().parent
-sys.path.insert(0, str(BASE.parent / "scripts"))
-from risk_adapters import load
-from train_ieee_cis import scores
+sys.path.insert(0, str(BASE.parent / "dashboard/ml"))
+from rules.risk_adapters import load
+from legacy.train_ieee_cis import scores
 
 
 def main():

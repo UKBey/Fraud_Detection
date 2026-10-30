@@ -1,57 +1,138 @@
 # Fraud Detection
 
-Yerel dashboard; PAYSim, IEEE-CIS ve Elliptic veri kümelerinde zamansal fraud
-deneyleri çalıştırır ve kayıtlı sonuçları karşılaştırır.
+PAYSim, IEEE-CIS ve Elliptic üzerinde deney çalıştıran yerel kontrol paneli.
+Eğitim, sonuç geçmişi, model açıklamaları ve veri sözlükleri dashboard içindedir.
 
-## Başlangıç
+## Başlatma
 
-Proje kökünde Python ortamına `numpy`, `pandas`, `scikit-learn`, `xgboost` ve
-`psutil` kurun. Dashboard'u başlatın:
+Proje kökünde:
 
 ```powershell
-python -m pip install numpy pandas scikit-learn xgboost psutil
+python -m pip install -r dashboard/requirements.txt
 python dashboard/server.py
 ```
 
-Tarayıcıda `http://127.0.0.1:8765/` adresini açın. CatBoost ve LightGBM'in
-ayrı ortamı için [IEEE-CIS kurulumuna](datasets/ieee_cis/README.md), GraphSAGE
-ortamı için `gnn_test.ipynb` adımlarına bakın.
+Adres: http://127.0.0.1:8765/
 
-## Dosyalar
+Sunucu yalnızca yerel bilgisayardan erişime açıktır. Eğitim paketleri sunucunun
+Python ortamında veya mevcut `.venv-ieee` ortamında bulunabilir. Uygun ortam
+çalışma başlatılırken otomatik seçilir. Yeni bir makinede GNN kurulumu:
 
-- `dashboard/`: arayüz, yerel API ve testler.
-- `scripts/`: veri hazırlama, eğitim, değerlendirme ve ortak risk algoritması.
-- `datasets/ieee_cis/`, `datasets/eliptic/`: kaynak dosyalar ve veri notları.
-- `fraud_data.csv`: PAYSim kaynak verisi; `time_splits/` hazırlanan ayrımlar.
-- `baselines.ipynb`, `gnn_test.ipynb`: deney ve GraphSAGE hazırlama notebook'ları.
-- `dashboard_runs/` ve `*_models/`: yerel eğitim çıktıları; Git dışında tutulur.
+```powershell
+python dashboard/ml/gnn/gnn_runtime.py --build auto
+```
 
-PAYSim ayrımları için `python scripts/split_dataset_by_time.py` çalıştırın.
-Elliptic'in iki farklı test dönemi ve etiketsiz işlemler için
-[veri açıklamasını](datasets/eliptic/README.md) okuyun. Ortak algoritmanın
-nasıl çalıştığı [burada](scripts/RISK_ALGORITHM.md) açıklanır.
+Bu komut uyumlu PyTorch, PyG ve zamansal örnekleyici ortamını kurup doğrular.
+Notebook çalıştırılması gerekmez. Mevcut sanal ortamlar taşınmadı; taşımak
+içlerindeki mutlak yolları bozabildiği için kökte gizli ve Git dışında kalırlar.
 
-Eğitim veya etiket kullanmayan yeni yöntem, model menüsündeki
-**Sabit Kurallı Fraud Modeli · Eğitimsiz** seçeneğidir. Tek politika tüm
-datasetlerde adapter'larla çalışır; kurallar, ağırlıklar ve %60 eşik sabittir.
-Etiketsiz kullanım, karar gerekçeleri ve sınırlar için
-[sabit model açıklamasını](scripts/FIXED_RULE_MODEL.md) okuyun.
+## Veri seçenekleri
 
-Kaynak CSV dosyaları Git LFS kullanır; klonlama ve ekleme öncesi `git lfs install`
-çalıştırın. GitHub'ın LFS kota ve dosya limitlerini ayrıca kontrol edin.
+| Seçenek | Girdiler ve değerlendirme |
+|---|---|
+| PAYSim · bakiye dahil | İşlem alanları ve dört işlem öncesi/sonrası bakiye |
+| PAYSim · bakiye hariç | Aynı satırlar ve bölmeler; bakiye ve bakiye türevleri çıkarılır |
+| IEEE-CIS | Etiketli yarışma eğitim dosyasından zaman sıralı %70/%15/%15 iç bölme |
+| Elliptic · 43 öncesi | Eğitim 1–28, doğrulama 29–34, test 35–42 |
+| Elliptic · 43 sonrası stres testi | Eğitim 1–34, doğrulama 35–42, test 43–49 |
+
+PAYSim fiziksel olarak iki kez kopyalanmaz: tek kaynak dosyaya iki farklı
+özellik sözleşmesi uygulanır. Bölme satır oranı yerine farklı step değerleri
+üzerinden yapılır. Hazırlanan bölmeler ve geçmiş özellikleri gerektiğinde
+otomatik oluşturulur. Kimlikler ilişki kurmak içindir; ham kimlik kodları
+sınıflandırıcının sayısal özelliklerine verilmez.
+
+Kaynak dosyalar:
+- `datasets/paysim/fraud_data.csv`
+- `datasets/ieee_cis/train_transaction.csv` ve `train_identity.csv`
+- `datasets/eliptic/elliptic_txs_{features,classes,edgelist}.csv`
+
+Bütün özgün alanlar, dışlanan sütunlar, anonim özellikler ve yöntem
+uyarlamaları dashboard’daki **Veri ve sinyaller** sayfalarında açıklanır.
+Anonim alanlara belgelenmemiş anlamlar atanmaz.
+
+## Ortak modeller
+
+Beş veri seçeneğinin tamamında aynı 13 yöntem bulunur:
+XGBoost, Behavioral XGBoost, Graph + XGBoost, Logistic Regression,
+Random Forest, CatBoost, LightGBM, Extended LightGBM, GraphSAGE, GCN, GAT,
+Ortak Referans Risk Algoritması ve Sabit Kurallı Risk Algoritması.
+
+Ayrıntılar: [model rehberi](dashboard/docs/MODELS.md).
+Tanımların tek kaynağı [katalog](dashboard/catalog.py); ortak eğitim ve çıktı
+sözleşmesi [training.py](dashboard/ml/training.py), dataset uyarlamaları
+[dataset_adapters.py](dashboard/ml/dataset_adapters.py) içindedir.
+
+Eski “Full baseline” ve “No-balance” aynı XGBoost yönteminin iki PAYSim veri
+seçeneğidir. Behavioral ve Graph aileleri korunmuştur. Dataset adını model
+adına ekleyen eski isimler ortak ailelere eşlenir. Eski çalışmaların özgün
+adları, parametreleri, metrikleri ve dosyaları korunur; katalog öncesi oldukları
+ayrıntıda belirtilir. Yeni özellik/ön işleme sürümüyle birebir aynı deney
+oldukları varsayılmaz.
+
+Denetimli modellerin karar eşiği doğrulama F1 ile seçilir ve test için dondurulur.
+Sabit kurallı algoritma eğitim yapmaz; V3 kuralları ve %60 eşiği korunmuştur.
+Bu algoritma bakiye hariç PAYSim ve Elliptic uyarlamalarında alarm üretmez;
+bu durum başarılı tespit olarak yorumlanmamalıdır. Bu düzenleme algoritmayı
+güçlendirme çalışması değildir.
+
+## Toplu çalışmalar
+
+Eğitim merkezinde üç kapsam seçilebilir:
+1. Seçili model ve seçili veri kümesi.
+2. Seçili modeli beş veri seçeneğinde çalıştırma.
+3. Seçili veri kümesinde 13 modeli çalıştırma.
+
+Seçili modelin ayarları formdan alınır; diğer modeller kendi varsayılanlarıyla
+başlatılır. Kuyruk varsayılan olarak tek çalışma yürütür; sınır 1–4 arasında
+ayarlanabilir. Eksik ortam veya dosya bulunan kombinasyonlar gerekçesiyle
+listelenir; sessizce atlanmaz. Her çalışma ayrı log, zaman ve çıktı kaydına sahiptir.
+
+Sunucu kapatılınca başlamış eğitim süreci devam edebilir. Bekleyen işler diskte
+saklanır ve sunucu yeniden açılınca devam eder. Yeniden açılan sunucu çalışan
+süreçleri sayar ve doğrulanmış işçileri durdurabilir. Kuyruktaki işler de iptal
+edilebilir. Yeniden başlatırken başka bir dashboard sunucusunu aynı çıktı
+klasörüne bağlamayın.
+
+## Klasör yapısı
+
+```text
+dashboard/
+  server.py, catalog.py, analysis.py, data_profiles.py, dataset_docs.py
+  web/                  HTML, CSS, JavaScript
+  ml/
+    training.py         ortak eğitim ve çıktı sözleşmesi
+    dataset_adapters.py dataset uyarlamaları ve otomatik hazırlık
+    dashboard_worker.py bağımsız çalışma süreci
+    features/           PAYSim/IEEE geçmiş ve ilişki özellikleri
+    gnn/                GraphSAGE, GCN, GAT ve ortam doğrulaması
+    rules/              iki ortak risk algoritması
+    legacy/             önceki uygulamalar ve tarihsel doğrulama
+    tools/              veri indirme, bölme, analiz ve rapor araçları
+  tests/                regresyonlar ve küçük gerçek eğitim kontrolleri
+  docs/                 model ve algoritma belgeleri
+datasets/               kaynak CSV’ler ve veri notları
+latex/                  akademik rapor kaynakları
+output/
+  runs/                 tarihli dashboard çalışmaları
+  data/                 bölmeler, özellik önbellekleri ve veri raporları
+  legacy/               önceki model dosyaları
+  archive/              eski notebook’lar; yeni akışta kullanılmaz
+  pdf/                  dışa aktarılan raporlar
+```
+
+`output/` ve Python ortamları Git dışında; kaynak CSV’ler Git LFS ile izlenir.
+Mevcut kaynak veri ve sonuçlar silinmeden yeni konumlarına taşınmıştır.
+Raporların tarihsel sonuç tabloları bu düzenleme sırasında yeniden üretilmedi.
 
 ## Kontroller
 
 ```powershell
-python -m unittest discover -s dashboard -p 'test_*.py'
-.\.venv-graphsage-runall\Scripts\python.exe -m unittest discover -s scripts -p 'test_*.py'
-node dashboard/check.mjs
-node dashboard/test_help.mjs
-node dashboard/test_threshold_lab.js
-node dashboard/test_risk_batch.js
-node dashboard/test_fixed_rules.js
-python -m unittest discover -s scripts -p test_fixed_rules.py
+python dashboard/check.py
+python dashboard/check.py --smoke
 ```
 
-Scripts testleri için önce `gnn_test.ipynb` ile GraphSAGE ortamını hazırlayın.
-İsteğe bağlı model paketleri bulunmayan ortamda bazı model testleri atlanır.
+İlk komut birim/API ve JavaScript kontrollerini çalıştırır. `--smoke` ayrıca
+geçici küçük kaynaklardan bütün 65 model–veri kombinasyonunu gerçek arka uçlarla
+eğitir/değerlendirir. GNN ve boosting ortamları eksikse açık hata verir.
+Bunlar çalışabilirlik kontrolleridir; tam dataset eğitimi veya başarı ölçümü değildir.

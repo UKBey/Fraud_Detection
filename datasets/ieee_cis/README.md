@@ -4,7 +4,7 @@ Source: https://www.kaggle.com/competitions/ieee-fraud-detection/data
 
 The competition requires Kaggle authentication and acceptance of its rules. Download
 `train_transaction.csv` and place it in this directory, or run
-`python scripts/download_ieee_cis.py` after configuring Kaggle authentication and
+`python dashboard/ml/tools/download_ieee_cis.py` after configuring Kaggle authentication and
 accepting the competition rules. The helper preserves an existing file.
 
 The dashboard trains IEEE-CIS XGBoost, balanced logistic regression and balanced

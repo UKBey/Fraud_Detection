@@ -18,18 +18,22 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from analysis import analyze
+from catalog import MODELS as CATALOG, DATASETS, model_list, dataset_list, normalize_record
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNS = ROOT / "dashboard_runs"
+RUNS = ROOT / "output/runs"
 TOKEN = secrets.token_urlsafe(32)
-LOCK = threading.Lock()
+LOCK = threading.RLock()
 PROCESSES = {}
-MODELS = {
-    "full": ("Full baseline", "baseline_models/xgboost_test_metrics.json"),
-    "no_balance": ("No-balance", "no_balance_models/xgboost_no_balance_metrics.json"),
-    "behavioral": ("Behavioral", "behavioral_models/behavioral_metrics.json"),
-    "graph": ("Behavioral + Graph", "graph_baseline_models/graph_metrics.json"),
-    "graphsage": ("GraphSAGE", "graphsage_models/graphsage_test_metrics.json"),
+MAX_PARALLEL = 1
+_PYTHONS = {}
+_QUEUE_STARTED = False
+LEGACY_MODELS = {
+    "full": ("Full baseline", "output/legacy/baseline_models/xgboost_test_metrics.json"),
+    "no_balance": ("No-balance", "output/legacy/no_balance_models/xgboost_no_balance_metrics.json"),
+    "behavioral": ("Behavioral", "output/legacy/behavioral_models/behavioral_metrics.json"),
+    "graph": ("Behavioral + Graph", "output/legacy/graph_baseline_models/graph_metrics.json"),
+    "graphsage": ("GraphSAGE", "output/legacy/graphsage_models/graphsage_test_metrics.json"),
     "paysim_logistic": ("PAYSim Lojistik Regresyon", None),
     "paysim_forest": ("PAYSim Random Forest", None),
     "paysim_catboost": ("PAYSim CatBoost", None),
@@ -58,17 +62,17 @@ MODELS = {
 SAGE_PYTHON = ROOT / ".venv-graphsage-runall" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 IEEE_PYTHON = ROOT / ".venv-ieee" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 ARTIFACTS = {
-    "fixed_rules": ("", "fixed_validation_metrics.json", "fixed_training_history.json", "fixed_rule_model.json", None),
+    "fixed_rules": ("", "fixed_validation_metrics.json", "fixed_training_history.json", "rules.fixed_rule_model.json", None),
     "risk_rules": ("", "risk_validation_metrics.json", "risk_training_history.json", "risk_model.json", None),
-    "full": ("baseline_models", "validation_metrics.json", "training_history.json", "xgboost_baseline.json", None),
-    "no_balance": ("no_balance_models", "xgboost_no_balance_validation_metrics.json", "xgboost_no_balance_training_history.json", "xgboost_no_balance_model.json", None),
-    "behavioral": ("behavioral_models", "behavioral_validation_metrics.json", "behavioral_training_history.json", "behavioral_xgboost_model.json", "behavioral_feature_importance_gain.csv"),
-    "graph": ("graph_baseline_models", "graph_validation_metrics.json", "graph_training_history.json", "graph_xgboost_model.json", "graph_feature_importance.csv"),
-    "graphsage": ("graphsage_models", "graphsage_validation_metrics.json", "graphsage_training_history.json", "best_graphsage_model.pt", None),
-    "paysim_logistic": ("time_splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_logistic_model.joblib", "paysim_feature_importance.csv"),
-    "paysim_forest": ("time_splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_forest_model.joblib", "paysim_feature_importance.csv"),
-    "paysim_catboost": ("time_splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_catboost_model.cbm", "paysim_feature_importance.csv"),
-    "paysim_lightgbm": ("time_splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_lightgbm_model.txt", "paysim_feature_importance.csv"),
+    "full": ("output/legacy/baseline_models", "validation_metrics.json", "training_history.json", "xgboost_baseline.json", None),
+    "no_balance": ("output/legacy/no_balance_models", "xgboost_no_balance_validation_metrics.json", "xgboost_no_balance_training_history.json", "xgboost_no_balance_model.json", None),
+    "behavioral": ("output/legacy/behavioral_models", "behavioral_validation_metrics.json", "behavioral_training_history.json", "behavioral_xgboost_model.json", "behavioral_feature_importance_gain.csv"),
+    "graph": ("output/legacy/graph_baseline_models", "graph_validation_metrics.json", "graph_training_history.json", "graph_xgboost_model.json", "graph_feature_importance.csv"),
+    "graphsage": ("output/legacy/graphsage_models", "graphsage_validation_metrics.json", "graphsage_training_history.json", "best_graphsage_model.pt", None),
+    "paysim_logistic": ("output/data/paysim/splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_logistic_model.joblib", "paysim_feature_importance.csv"),
+    "paysim_forest": ("output/data/paysim/splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_forest_model.joblib", "paysim_feature_importance.csv"),
+    "paysim_catboost": ("output/data/paysim/splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_catboost_model.cbm", "paysim_feature_importance.csv"),
+    "paysim_lightgbm": ("output/data/paysim/splits", "paysim_validation_metrics.json", "paysim_training_history.json", "paysim_lightgbm_model.txt", "paysim_feature_importance.csv"),
     "ieee_xgboost": ("datasets/ieee_cis", "ieee_validation_metrics.json", "ieee_training_history.json", "ieee_xgboost_model.json", None),
     "ieee_logistic": ("datasets/ieee_cis", "ieee_validation_metrics.json", "ieee_training_history.json", "ieee_logistic_model.joblib", "ieee_feature_importance.csv"),
     "ieee_forest": ("datasets/ieee_cis", "ieee_validation_metrics.json", "ieee_training_history.json", "ieee_forest_model.joblib", "ieee_feature_importance.csv"),
@@ -122,26 +126,26 @@ def records():
         for path in RUNS.glob("*/run.json"):
             try:
                 item = read_json(path)
-                if item.get("model") in MODELS:
+                if item.get("model") in LEGACY_MODELS or item.get('model') in CATALOG:
                     if item.get("status") == "running" and not alive(item.get("pid")):
                         item.update(status="interrupted", error="Eğitim süreci sonlandı; logu inceleyin.")
-                    if item.get("status") == "queued" and item.get("id") not in PROCESSES:
+                    if item.get("status") == "queued" and not item.get('catalog_version') and item.get("id") not in PROCESSES:
                         created = datetime.fromisoformat(item["created_at"])
                         if (datetime.now(timezone.utc) - created).total_seconds() > 30:
                             item.update(status="interrupted", error="Eğitim süreci başlamadı; logu inceleyin.")
-                    result.append(item)
+                    result.append(normalize_record(item))
             except (OSError, ValueError):
                 continue
-    for model, (name, source) in MODELS.items():
+    for model, (name, source) in LEGACY_MODELS.items():
         if source is None:
             continue
         path = ROOT / source
         if path.is_file():
             try:
-                result.append({"id": "legacy-" + model, "model": model, "model_name": name,
+                result.append(normalize_record({"id": "legacy-" + model, "model": model, "model_name": name,
                                "dataset": "paysim", "status": "completed", "legacy": True,
                                "finished_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
-                               "metrics": read_json(path)})
+                               "metrics": read_json(path)}))
             except (OSError, ValueError):
                 continue
     return sorted(result, key=lambda r: r.get("started_at") or r.get("finished_at") or "", reverse=True)
@@ -154,10 +158,12 @@ def integer(value, name, minimum, maximum):
 
 
 def validate(payload):
-    if not isinstance(payload, dict) or payload.get("dataset") not in ("paysim", "ieee_cis", "elliptic", "elliptic_pre"):
+    if not isinstance(payload, dict) or payload.get("dataset") not in DATASETS:
         raise ValueError("Geçersiz veri kümesi.")
     model = payload.get("model")
-    if model not in MODELS:
+    if model in CATALOG:
+        return validate_common(payload)
+    if model not in LEGACY_MODELS:
         raise ValueError("Geçersiz model")
     model_dataset = "ieee_cis" if model.startswith("ieee_") else "elliptic" if model.startswith("elliptic_") else "paysim"
     if model not in ("risk_rules", "fixed_rules") and payload["dataset"] != model_dataset and not (model_dataset == "elliptic" and payload["dataset"] == "elliptic_pre"):
@@ -215,7 +221,7 @@ def find_record(run_id):
 
 def artifact_dir(record):
     if record.get("legacy"):
-        return ROOT / ARTIFACTS[record["model"]][0]
+        return ROOT / ARTIFACTS[record.get('artifact_model',record['model'])][0]
     if not re.fullmatch(r"[0-9]{8}T[0-9]{6}-[a-f0-9]{8}", record["id"]):
         raise ValueError("Geçersiz çalışma kimliği")
     return RUNS / record["id"] / "artifacts"
@@ -223,10 +229,23 @@ def artifact_dir(record):
 
 def details(record):
     directory = artifact_dir(record)
+    if record.get('catalog_version') == 2:
+        config = read_json(directory/'config.json') if (directory/'config.json').is_file() else {}
+        result = {'run':record,'configuration':config.get('parameters',{}),'features':config.get('features',[]),
+                  'adapter':config.get('adapter',{}),'validation':read_json(directory/'validation_metrics.json') if (directory/'validation_metrics.json').is_file() else None,
+                  'history':read_json(directory/'history.json') if (directory/'history.json').is_file() else None,
+                  'importance':[],'importance_kind':config.get('importance_kind','none'),
+                  'predictions_available':(directory/'test_predictions.csv').is_file()}
+        if (directory/'feature_importance.csv').is_file():
+            with (directory/'feature_importance.csv').open(encoding='utf-8',newline='') as stream:
+                result['importance'] = sorted(list(csv.DictReader(stream)),key=lambda r:float(r['gain']),reverse=True)[:20]
+        return result
+    original_record = record
+    record = dict(record, model=record.get('artifact_model',record['model']))
     _, validation_name, history_name, model_name, importance_name = ARTIFACTS[record["model"]]
     validation_path, history_path = directory / validation_name, directory / history_name
     config_name = "fixed_config.json" if record["model"] == "fixed_rules" else "risk_config.json" if record["model"] == "risk_rules" else "elliptic_config.json" if record["model"].startswith("elliptic_") else {"full": "feature_configuration.json", "no_balance": "xgboost_no_balance_feature_configuration.json",
-                   "behavioral": "behavioral_feature_list.json", "graph": "graph_feature_list.json", "graphsage": "graphsage_config.json",
+                   "behavioral": "behavioral_feature_list.json", "graph": "graph_feature_list.json", "graphsage": "gnn.graphsage_config.json",
                    "ieee_xgboost": "ieee_config.json", "ieee_logistic": "ieee_config.json", "ieee_forest": "ieee_config.json",
                    "ieee_behavioral": "ieee_config.json", "ieee_graph": "ieee_config.json", "ieee_graphsage": "ieee_config.json",
                    "ieee_catboost": "ieee_config.json", "ieee_lightgbm": "ieee_config.json", "ieee_lightgbm_extended": "ieee_config.json",
@@ -234,7 +253,7 @@ def details(record):
     config_path = directory / config_name
     config = read_json(config_path) if config_path.is_file() else {}
     configuration = config.get("parameters", config.get("xgboost_parameters", config.get("xgboost_config_from_notebook", config.get("xgboost_config_inherited_from_full_baseline", config if record["model"] == "graphsage" else {}))))
-    result = {"run": record, "validation": read_json(validation_path) if validation_path.is_file() else None,
+    result = {"run": original_record, "validation": read_json(validation_path) if validation_path.is_file() else None,
               "history": read_json(history_path) if history_path.is_file() else None, "importance": [],
               "configuration": configuration, "importance_kind": config.get("importance_kind", "gain"), "predictions_available": (directory / "test_predictions.csv").is_file()}
     if importance_name and (directory / importance_name).is_file():
@@ -281,7 +300,7 @@ def job_system(record):
                 epoch, done, total = matches[-1]
                 value = (int(epoch) - 1 + int(done.replace(',', '')) / int(total.replace(',', ''))) / record["parameters"]["epochs"]
                 result["progress"] = min(1, value)
-            elif record["model"] not in ("risk_rules", "fixed_rules", "graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat"):
+            elif 'rounds' in record.get('parameters',{}):
                 rounds = re.findall(r"\[(\d+)\]\s+train-", content)
                 if rounds:
                     result["progress"] = min(1, (int(rounds[-1]) + 1) / record["parameters"]["rounds"])
@@ -308,50 +327,159 @@ def find_model_python(packages="numpy, pandas, xgboost, sklearn"):
     raise ValueError(f"Uygun Python bulunamadı: {packages} aynı ortamda kurulu olmalı.")
 
 
+def validate_common(payload):
+    model = payload['model']
+    p = payload.get('parameters',{})
+    if not isinstance(p,dict):
+        raise ValueError('Geçersiz parametreler.')
+    kind = CATALOG[model]['kind']
+    allowed = {'device'} | ({'rounds','early_stopping','max_depth','learning_rate'} if kind=='boosting' else
+              {'epochs','batch_size','hidden_dim'} if kind=='gnn' else {'max_iter'} if kind=='logistic' else
+              {'trees','max_depth','min_samples_leaf'} if kind=='forest' else set())
+    if set(p)-allowed:
+        raise ValueError('Modelin desteklemediği parametreler: '+', '.join(sorted(set(p)-allowed)))
+    device = p.get('device','auto' if kind=='gnn' else 'cpu')
+    allowed_devices = ('auto','cpu','cuda') if kind=='gnn' else ('cpu','cuda') if model in ('xgboost','behavioral_xgboost','graph_xgboost') else ('cpu',)
+    if device not in allowed_devices:
+        raise ValueError('Bu model seçilen cihazı desteklemiyor.')
+    params = {'device':device}
+    defaults = ({'rounds':(1500,1,10000),'early_stopping':(100,1,1000),'max_depth':(6,1,16 if model=='catboost' else 20)} if kind=='boosting' else
+                {'epochs':(10,1,100),'batch_size':(512,16,4096),'hidden_dim':(64,8,512)} if kind=='gnn' else
+                {'max_iter':(300,1,5000)} if kind=='logistic' else
+                {'trees':(100,1,500),'max_depth':(12,1,30),'min_samples_leaf':(5,1,1000)} if kind=='forest' else {})
+    for name,(default,minimum,maximum) in defaults.items():
+        params[name] = integer(p.get(name,default),name,minimum,maximum)
+    if kind=='boosting':
+        rate = p.get('learning_rate',.05)
+        if isinstance(rate,bool) or not isinstance(rate,(float,int)) or not .001<=rate<=1:
+            raise ValueError('learning_rate 0.001–1 arasında olmalı.')
+        params['learning_rate'] = rate
+    return model,params
+
+
+def model_python(model):
+    import time
+    package = CATALOG[model]['package']
+    required = 'numpy, pandas, sklearn' + (', torch, torch_geometric, pyg_lib' if package=='torch' else ', '+package if package!='sklearn' else '')
+    cached = _PYTHONS.get(required)
+    if cached and time.monotonic()-cached[0]<60:
+        return cached[1]
+    base = Path(sys.base_prefix)/('python.exe' if os.name=='nt' else 'bin/python3')
+    candidates = dict.fromkeys([SAGE_PYTHON,Path(sys.executable),base,IEEE_PYTHON] if package=='torch' else
+                              [IEEE_PYTHON,Path(sys.executable),base,SAGE_PYTHON] if package in ('catboost','lightgbm') else
+                              [Path(sys.executable),base,IEEE_PYTHON,SAGE_PYTHON])
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                checked = subprocess.run([str(candidate),'-c','import '+required],capture_output=True,timeout=30,
+                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                if checked.returncode==0:
+                    _PYTHONS[required] = (time.monotonic(),candidate)
+                    return candidate
+            except (OSError,subprocess.SubprocessError):
+                pass
+    raise ValueError(f'{CATALOG[model]["name"]} ortamı bulunamadı. Gerekli paketler: {required}. README kurulumunu izleyin.')
+
+
+def check_source(dataset,model):
+    if not next(d for d in dataset_list(ROOT) if d['id']==dataset)['ready']:
+        raise ValueError(DATASETS[dataset]['name']+' kaynak dosyaları eksik.')
+    if dataset=='ieee_cis' and model=='lightgbm_extended' and not (ROOT/'datasets/ieee_cis/train_identity.csv').is_file():
+        raise ValueError('IEEE-CIS Extended LightGBM için train_identity.csv gerekli.')
+
+
 def start_job(payload):
-    model, params = validate(payload)
-    dataset = payload["dataset"]
-    if dataset == "ieee_cis" and not (ROOT / "datasets/ieee_cis/train_transaction.csv").is_file():
-        raise ValueError("IEEE-CIS verisi indirilmedi: datasets/ieee_cis/train_transaction.csv. README dosyasındaki Kaggle adımlarını izleyin.")
-    if model == "ieee_lightgbm_extended" and not (ROOT / "datasets/ieee_cis/train_identity.csv").is_file():
-        raise ValueError("Genişletilmiş model için datasets/ieee_cis/train_identity.csv gerekli.")
-    if dataset in ("elliptic", "elliptic_pre") and any(not (ROOT / "datasets/eliptic" / name).is_file() for name in ("elliptic_txs_features.csv", "elliptic_txs_classes.csv", "elliptic_txs_edgelist.csv")):
-        raise ValueError("Elliptic için özellik, sınıf ve bağlantı dosyaları datasets/eliptic altında gerekli.")
-    boosting = model in ("ieee_catboost", "ieee_lightgbm", "ieee_lightgbm_extended", "paysim_catboost", "paysim_lightgbm", "elliptic_catboost", "elliptic_lightgbm")
-    gnn = model in ("graphsage", "ieee_graphsage", "elliptic_graphsage", "elliptic_gcn", "elliptic_gat")
-    python = find_model_python("numpy, pandas, sklearn") if model == "fixed_rules" else SAGE_PYTHON if gnn else IEEE_PYTHON if boosting else find_model_python()
-    if gnn and not python.is_file():
-        raise ValueError("GraphSAGE ortamı yok; önce gnn_test.ipynb ortam kontrolü adımını çalıştırın.")
-    if boosting and not python.is_file():
-        raise ValueError("IEEE model ortamı yok. datasets/ieee_cis/README.md kurulum adımlarını izleyin.")
-    if boosting:
-        package = "catboost" if model.endswith("catboost") else "lightgbm"
-        check = subprocess.run([str(python), "-c", f"import numpy, pandas, sklearn, {package}"], capture_output=True, timeout=30,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if check.returncode:
-            raise ValueError(f"IEEE model ortamında {package} veya gerekli bağımlılıklar eksik. datasets/ieee_cis/README.md kurulum adımlarını izleyin.")
+    model,params = validate(payload)
+    if model not in CATALOG:
+        raise ValueError('Eski model kimliği yerine ortak katalogdan model seçin.')
+    check_source(payload['dataset'],model)
+    python = model_python(model)
     with LOCK:
-        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid4().hex[:8]
-        run_dir = RUNS / run_id
-        run_dir.mkdir(parents=True)
-        record = {"id": run_id, "model": model, "model_name": MODELS[model][0], "dataset": dataset,
-                  "parameters": params, "status": "queued", "created_at": now()}
-        (run_dir / "run.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
-        log = (run_dir / "run.log").open("ab")
+        run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'-'+uuid4().hex[:8]
+        directory = RUNS/run_id
+        directory.mkdir(parents=True)
+        record = dict(id=run_id,model=model,model_name=CATALOG[model]['name'],dataset=payload['dataset'],
+                      parameters=params,status='queued',created_at=now(),catalog_version=2,
+                      python=str(python),**({'batch_id':payload['batch_id']} if 'batch_id' in payload else {}))
+        (directory/'run.json').write_text(json.dumps(record,indent=2,ensure_ascii=False),encoding='utf-8')
+    ensure_queue()
+    return record
+
+
+def queue_tick():
+    with LOCK:
+        items = records()
+        active = {r['id'] for r in items if r['status']=='running' and alive(r.get('pid'))}
+        active.update(key for key,process in PROCESSES.items() if process.poll() is None)
+        queued = sorted((r for r in items if r['status']=='queued' and r.get('catalog_version')==2 and r['id'] not in active),key=lambda r:r['created_at'])
+        for record in queued[:max(0,MAX_PARALLEL-len(active))]:
+            directory = RUNS/record['id']
+            log = (directory/'run.log').open('ab')
+            try:
+                process = subprocess.Popen([record['python'],'-u',str(ROOT/'dashboard/ml/dashboard_worker.py'),str(directory)],
+                    cwd=ROOT,env=dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUNBUFFERED='1'),
+                    stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                PROCESSES[record['id']] = process
+                threading.Thread(target=monitor,args=(record['id'],process),daemon=True).start()
+            except OSError as error:
+                record.update(status='failed',finished_at=now(),error=str(error))
+                (directory/'run.json').write_text(json.dumps(record,ensure_ascii=False),encoding='utf-8')
+            finally:
+                log.close()
+
+
+def ensure_queue():
+    global _QUEUE_STARTED,MAX_PARALLEL
+    with LOCK:
+        if _QUEUE_STARTED:
+            return
+        settings = ROOT/'output/queue_settings.json'
+        if settings.is_file():
+            try:
+                MAX_PARALLEL = integer(read_json(settings).get('workers',1),'workers',1,4)
+            except (ValueError,OSError):
+                MAX_PARALLEL = 1
+        _QUEUE_STARTED = True
+        def loop():
+            import time
+            while True:
+                try:
+                    queue_tick()
+                except Exception as error:
+                    print('Queue: '+str(error),file=sys.stderr)
+                time.sleep(1)
+        threading.Thread(target=loop,daemon=True).start()
+
+
+def start_batch(payload):
+    global MAX_PARALLEL
+    if not isinstance(payload,dict):
+        raise ValueError('Geçersiz toplu çalışma isteği.')
+    dataset,model = payload.get('dataset'),payload.get('model')
+    scope = payload.get('scope')
+    if dataset not in DATASETS or model not in CATALOG or scope not in ('single','model_all_datasets','dataset_all_models'):
+        raise ValueError('Geçersiz toplu çalışma seçimi.')
+    workers = integer(payload.get('workers',1),'workers',1,4)
+    selected_params = payload.get('parameters',{})
+    validate(dict(model=model,dataset=dataset,parameters=selected_params))
+    with LOCK:
+        MAX_PARALLEL = workers
+        path = ROOT/'output/queue_settings.json'
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps({'workers':workers}),encoding='utf-8')
+    pairs = [(dataset,model)] if scope=='single' else [(d,model) for d in DATASETS] if scope=='model_all_datasets' else [(dataset,m) for m in CATALOG]
+    batch_id = uuid4().hex
+    started,errors = [],[]
+    # Report unavailable combinations individually; every accepted job is persistent.
+    for d,m in pairs:
+        p = {}
+        if m==model:
+            p = selected_params
         try:
-            environment = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-            process = subprocess.Popen([str(python), "-u", str(ROOT / "scripts/dashboard_worker.py"), str(run_dir)],
-                                       cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=log,
-                                       stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError as error:
-            record.update(status="failed", error=str(error), finished_at=now())
-            (run_dir / "run.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-            raise ValueError(f"Eğitim başlatılamadı: {error}") from error
-        finally:
-            log.close()
-        PROCESSES[run_id] = process
-        threading.Thread(target=monitor, args=(run_id, process), daemon=True).start()
-        return record
+            started.append(start_job(dict(dataset=d,model=m,parameters=p,batch_id=batch_id)))
+        except ValueError as error:
+            errors.append(dict(dataset=d,model=m,error=str(error)))
+    return dict(batch_id=batch_id,runs=started,errors=errors,workers=workers)
 
 
 def monitor(run_id, process):
@@ -386,10 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.response(403, {"error": "Invalid host"})
         path = urlsplit(self.path).path
         if path == "/api/session":
-            return self.response(200, {"token": TOKEN, "models": [{"id": k, "name": v[0], "dataset": "ieee_cis" if k.startswith("ieee_") else "elliptic" if k.startswith("elliptic_") else "paysim", **({"datasets": ["paysim", "ieee_cis", "elliptic", "elliptic_pre"]} if k in ("risk_rules", "fixed_rules") else {"datasets": ["elliptic", "elliptic_pre"]} if k.startswith("elliptic_") else {})} for k, v in MODELS.items()],
-                                       "datasets": [{"id": "paysim", "name": "PAYSim - temporal split", "ready": True},
-                                                    {"id": "ieee_cis", "name": "IEEE-CIS - temporal holdout", "ready": (ROOT / "datasets/ieee_cis/train_transaction.csv").is_file()},
-                                                    *[{"id": dataset, "name": name, "ready": all((ROOT / "datasets/eliptic" / file).is_file() for file in ("elliptic_txs_features.csv", "elliptic_txs_classes.csv", "elliptic_txs_edgelist.csv"))} for dataset, name in (("elliptic_pre", "Elliptic - 43 öncesi"), ("elliptic", "Elliptic - 43 sonrası stres testi"))]]})
+            return self.response(200,dict(token=TOKEN,models=model_list(),datasets=dataset_list(ROOT),workers=MAX_PARALLEL))
         if path == "/api/runs":
             return self.response(200, {"runs": records()})
         if path in ("/api/detail", "/api/analysis", "/api/system"):
@@ -423,13 +548,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/data":
             try:
                 dataset = parse_qs(urlsplit(self.path).query).get("dataset", ["paysim"])[0]
-                if dataset not in ("paysim", "ieee_cis", "elliptic", "elliptic_pre"):
+                if dataset not in DATASETS:
                     raise ValueError("Geçersiz veri kümesi.")
                 if dataset != "paysim" or "dataset" in parse_qs(urlsplit(self.path).query):
                     from data_profiles import profile
-                    return self.response(200, profile(ROOT, dataset))
-                split_path = ROOT / "time_splits/split_summary.csv"
-                timeline_path = ROOT / "dataset_reports/fraud_by_step.csv"
+                    from dataset_docs import documentation
+                    return self.response(200, dict(profile(ROOT, dataset),documentation=documentation(ROOT,dataset)))
+                split_path = ROOT / "output/data/paysim/splits/split_summary.csv"
+                timeline_path = ROOT / "output/data/reports/fraud_by_step.csv"
                 splits, timeline = [], []
                 if split_path.is_file():
                     with split_path.open(encoding="utf-8", newline="") as stream:
@@ -452,11 +578,10 @@ class Handler(BaseHTTPRequestHandler):
                 stream.seek(max(0, stream.tell() - 30000))
                 return self.response(200, {"log": stream.read().decode("utf-8", errors="replace")})
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
-                  "/app.js": ("app.js", "text/javascript"), "/styles.css": ("styles.css", "text/css"),
-                  "/controls.css": ("controls.css", "text/css")}
+                  "/app.js": ("app.js", "text/javascript"), "/styles.css": ("styles.css", "text/css")}
         if path in assets:
             name, kind = assets[path]
-            return self.response(200, (ROOT / "dashboard" / name).read_bytes(), kind + "; charset=utf-8")
+            return self.response(200, (ROOT / "dashboard/web" / name).read_bytes(), kind + "; charset=utf-8")
         return self.response(404, {"error": "Not found"})
 
     def do_POST(self):
@@ -465,17 +590,28 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host() or origin not in expected or self.headers.get("X-Dashboard-Token") != TOKEN:
             return self.response(403, {"error": "Forbidden"})
         path = urlsplit(self.path).path
-        if path not in ("/api/runs", "/api/cancel"):
+        if path not in ("/api/runs", "/api/batch", "/api/cancel"):
             return self.response(404, {"error": "Not found"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
                 raise ValueError("Geçersiz istek")
             payload = json.loads(self.rfile.read(length))
+            if path=='/api/batch':
+                return self.response(202,start_batch(payload))
             if path == "/api/cancel":
                 run_id = payload.get("id") if isinstance(payload, dict) else None
                 with LOCK:
                     process = PROCESSES.get(run_id)
+                    queued_record = find_record(run_id)
+                    if process is None and queued_record and queued_record['status']=='queued':
+                        path = RUNS/run_id/'run.json'
+                        record = read_json(path)
+                        record.update(status='cancelled',finished_at=now(),error='Kullanıcı tarafından kuyruktan çıkarıldı.')
+                        temporary = path.with_suffix('.cancel.tmp')
+                        temporary.write_text(json.dumps(record,ensure_ascii=False),encoding='utf-8')
+                        temporary.replace(path)
+                        return self.response(200,record)
                     if process is None:
                         record = find_record(run_id)
                         if not record or record.get("status") != "running" or record.get("legacy"):
@@ -484,7 +620,7 @@ class Handler(BaseHTTPRequestHandler):
                             import psutil
                             candidate = psutil.Process(record["pid"])
                             command = candidate.cmdline()
-                            if len(command) < 4 or Path(command[-2]).resolve() != (ROOT / "scripts/dashboard_worker.py").resolve() or Path(command[-1]).resolve() != (RUNS / run_id).resolve():
+                            if len(command) < 4 or Path(command[-2]).resolve() != (ROOT / "dashboard/ml/dashboard_worker.py").resolve() or Path(command[-1]).resolve() != (RUNS / run_id).resolve():
                                 raise ValueError("Çalışma süreci doğrulanamadı.")
                             candidate.terminate()
                         except Exception as error:
@@ -521,4 +657,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     server = DashboardServer(("127.0.0.1", args.port), Handler)
     print(f"Dashboard: http://127.0.0.1:{server.server_port}/", flush=True)
+    ensure_queue()
     server.serve_forever()

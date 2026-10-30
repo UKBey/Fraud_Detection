@@ -15,7 +15,7 @@ GENERATED = BASE / "generated"
 IMAGES = BASE / "images"
 SETTINGS = {"paysim": "PAYSim", "ieee_cis": "IEEE-CIS", "elliptic_pre": "Elliptic before step 43", "elliptic": "Elliptic stress test"}
 NAMES = {"full": "Full XGBoost", "no_balance": "No-balance XGBoost", "behavioral": "Behavioral XGBoost", "graph": "Behavioral + Graph", "graphsage": "GraphSAGE", "logistic": "Logistic regression", "forest": "Random Forest", "xgboost": "XGBoost", "catboost": "CatBoost", "lightgbm": "LightGBM", "graph_xgboost": "Graph + XGBoost", "gcn": "GCN", "gat": "GAT", "risk_rules": "Common risk v2", "lightgbm_extended": "Extended LightGBM"}
-LEGACY = {"full": "baseline_models/xgboost_test_metrics.json", "no_balance": "no_balance_models/xgboost_no_balance_metrics.json", "behavioral": "behavioral_models/behavioral_metrics.json", "graph": "graph_baseline_models/graph_metrics.json", "graphsage": "graphsage_models/graphsage_test_metrics.json"}
+LEGACY = {"full": "output/legacy/baseline_models/xgboost_test_metrics.json", "no_balance": "output/legacy/no_balance_models/xgboost_no_balance_metrics.json", "behavioral": "output/legacy/behavioral_models/behavioral_metrics.json", "graph": "output/legacy/graph_baseline_models/graph_metrics.json", "graphsage": "output/legacy/graphsage_models/graphsage_test_metrics.json"}
 
 
 def read(path):
@@ -33,7 +33,7 @@ def model_name(key):
 def main():
     GENERATED.mkdir(exist_ok=True)
     records = []
-    for path in sorted((ROOT / "dashboard_runs").glob("*/run.json")):
+    for path in sorted((ROOT / "output/runs").glob("*/run.json")):
         run = read(path)
         if run.get("status") == "completed" and run.get("dataset") in SETTINGS and run.get("metrics"):
             run["source"] = str(path.relative_to(ROOT)).replace("\\", "/")
@@ -73,7 +73,7 @@ def main():
     for dataset, name in SETTINGS.items():
         run = latest[(dataset, "risk_rules")]
         conf = read(ROOT / run["source"]).get("id")
-        config = read(ROOT / "dashboard_runs" / conf / "artifacts/risk_config.json")
+        config = read(ROOT / "output/runs" / conf / "artifacts/risk_config.json")
         sizes = [config["splits"][s][k] for s in ("train", "validation", "test") for k in ("rows", "fraud_rows")]
         split_lines.append(name + " & " + " & ".join(f"{v:,}" for v in sizes) + r" \\")
     split_lines += [r"\bottomrule\end{tabular}\end{table}"]

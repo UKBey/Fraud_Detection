@@ -16,7 +16,7 @@ def main():
     diagnostics = {}
     for name in ("paysim_lightgbm", "paysim_forest"):
         run = latest[("paysim", name)]
-        path = ROOT / "dashboard_runs" / run["id"] / "artifacts/test_predictions.csv"
+        path = ROOT / "output/runs" / run["id"] / "artifacts/test_predictions.csv"
         frame = pd.read_csv(path)
         score = frame.probability.to_numpy()
         threshold = run["metrics"]["frozen_validation_threshold"]
@@ -32,7 +32,7 @@ def main():
     paired = []
     for model in ("risk_rules", "elliptic_forest"):
         run = latest[("elliptic_pre", model)]
-        frame = pd.read_csv(ROOT / "dashboard_runs" / run["id"] / "artifacts/test_predictions.csv")
+        frame = pd.read_csv(ROOT / "output/runs" / run["id"] / "artifacts/test_predictions.csv")
         if paired:
             assert np.array_equal(paired[0]["transaction_id"], frame.transaction_id)
             assert np.array_equal(paired[0]["label"], frame.label)
