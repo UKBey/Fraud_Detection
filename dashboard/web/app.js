@@ -1,4 +1,4 @@
-const state = { token: '', models: [], datasets: [], runs: [], selected: null, detailId: null, analysis: null, splits: [], timeline: [], starting: false, historyPage: 1 };
+const state = { token: '', models: [], datasets: [], runs: [], selected: null, detailId: null, analysis: null, splits: [], timeline: [], starting: false, historyPage: 1, historySort: 'date-desc' };
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number = value => value != null && Number.isFinite(Number(value)) ? new Intl.NumberFormat('tr-TR').format(Number(value)) : '—';
@@ -76,14 +76,34 @@ function renderOverview() {
 function renderModels() {
   $('model-table').innerHTML = completedLatest($('scorecard-dataset').value).map((run,index) => `<tr class="${index === 0 ? 'best' : ''}"><td>${esc(run.model_name)}</td><td>${date(run.finished_at)}${run.legacy ? '<small class="muted-block">Dosya tarihi</small>' : ''}</td><td>${pct(run.metrics.precision)}</td><td>${pct(run.metrics.recall)}</td><td>${pct(run.metrics.f1_score)}</td><td>${pct(run.metrics.pr_auc_average_precision)}</td><td>${number(run.metrics.false_positives)}</td><td>${number(run.metrics.false_negatives)}</td></tr>`).join('') || '<tr><td colspan="8">Bu veri kümesi için tamamlanmış sonuç yok.</td></tr>';
   renderHistory();
-  syncThresholdLab();
   updateCompare();
 }
 
 function renderHistory(reset = false) {
   if (reset) state.historyPage = 1;
-  const model = $('history-model').value, status = $('history-status').value;
-  const filtered = state.runs.filter(run => (model === 'all' || run.model === model) && (status === 'all' || run.status === status));
+  const model = $('history-model').value, status = $('history-status').value, dataset = $('history-dataset').value;
+  const filtered = state.runs.filter(run => (model === 'all' || run.model === model) && (status === 'all' || run.status === status) && (dataset === 'all' || run.dataset === dataset));
+  const [key, order] = (state.historySort || 'date-desc').split('-');
+  for (const [column, label] of [['date','Tarih'],['f1_score','F1'],['pr_auc_average_precision','PR-AUC']]) {
+    const active = key === column;
+    $(`history-heading-${column}`).setAttribute('aria-sort', active ? (order === 'asc' ? 'ascending' : 'descending') : 'none');
+    const button = $(`history-sort-${column}`);
+    button.innerHTML = `${label} <span aria-hidden="true">${active ? (order === 'asc' ? '↑' : '↓') : '↕'}</span>`;
+    button.title = `${label}: ${active && order === 'desc' ? 'artan' : 'azalan'} sırala`;
+  }
+  const direction = order === 'asc' ? 1 : -1;
+  const timestamp = run => Date.parse(run.finished_at || run.started_at || run.created_at) || 0;
+  const value = run => {
+    if (key === 'date') return timestamp(run) || null;
+    const metric = run.metrics?.[key];
+    return metric != null && metric !== '' && Number.isFinite(Number(metric)) ? Number(metric) : null;
+  };
+  filtered.sort((a, b) => {
+    const av = value(a), bv = value(b);
+    if (av === null && bv !== null) return 1;
+    if (bv === null && av !== null) return -1;
+    return (av !== null && bv !== null ? (av - bv) * direction : 0) || timestamp(b) - timestamp(a) || String(a.id).localeCompare(String(b.id));
+  });
   const size = Number($('history-page-size').value) || 10;
   const pages = Math.max(1, Math.ceil(filtered.length / size));
   state.historyPage = Math.max(1, Math.min(state.historyPage, pages));
@@ -96,37 +116,10 @@ function renderHistory(reset = false) {
   $('history-page-info').textContent = filtered.length ? `${number(offset + 1)}–${number(offset + page.length)} / ${number(filtered.length)} kayıt · Sayfa ${state.historyPage} / ${pages}` : '0 kayıt · Sayfa 1 / 1';
 }
 
-let labRunId = '', labRequest = 0, labTimer;
-function syncThresholdLab() {
-  const select = $('live-threshold-run'), dataset = $('scorecard-dataset').value;
-  const runs = state.runs.filter(run => run.dataset === dataset && run.status === 'completed' && run.metrics && !run.legacy);
-  const previous = select.value;
-  const options = runs.map(run => `<option value="${esc(run.id)}">${esc(run.model_name)} · ${date(run.finished_at)}</option>`).join('');
-  if (select.innerHTML !== options) select.innerHTML = options;
-  const selected = runs.find(run => run.id === previous) || runs.find(run => run.model === 'risk_rules') || runs[0];
-  select.value = selected?.id || '';
-  $('live-threshold').disabled = !selected;
-  if (!selected) {
-    labRequest++; labRunId = ''; $('live-threshold-value').value = '—';
-    $('live-threshold-result').innerHTML = '<p class="field-note">Bu veri kümesinde kayıtlı tahmini olan yeni çalışma bulunamadı.</p>';
-  } else if (labRunId !== selected.id) {
-    labRunId = selected.id;
-    $('live-threshold').value = selected.metrics.decision_threshold ?? selected.metrics.frozen_validation_threshold ?? 0.5;
-    updateThresholdLab();
-  }
-}
-
-async function updateThresholdLab() {
-  const id = $('live-threshold-run').value, threshold = Number($('live-threshold').value), request = ++labRequest;
-  if (!id) return;
-  $('live-threshold-value').value = threshold.toFixed(6);
-  $('live-threshold-result').innerHTML = '<p class="field-note">Hesaplanıyor...</p>';
-  try {
-    const data = await api(`/api/analysis?${new URLSearchParams({id, threshold})}`);
-    if (request !== labRequest) return;
-    const run = state.runs.find(item => item.id === id);
-    $('live-threshold-result').innerHTML = `<div class="analysis-summary">${[['Precision',pct(data.precision)],['Recall',pct(data.recall)],['F1',pct(data.f1)],['Yanlış alarm',number(data.fp)],['Kaçırılan',number(data.fn)],['PR-AUC · sabit',pct(run?.metrics?.pr_auc_average_precision)]].map(([label,value]) => `<span>${label}<b>${value}</b></span>`).join('')}</div>${['risk_rules','fixed_rules'].includes(run?.model) ? '<p class="field-note">Algoritmanın skoru göreli risktir; kalibre edilmiş fraud olasılığı değildir.</p>' : ''}`;
-  } catch (error) { if (request === labRequest) $('live-threshold-result').textContent = error.message; }
+function sortHistory(key) {
+  const [currentKey, order] = (state.historySort || 'date-desc').split('-');
+  state.historySort = `${key}-${currentKey === key && order === 'desc' ? 'asc' : 'desc'}`;
+  renderHistory(true);
 }
 
 function updateCompare() {
@@ -401,6 +394,7 @@ async function start() {
     const [session, data] = await Promise.all([api('/api/session'),api('/api/data')]);
     state.token = session.token; state.models = session.models.map(model => ({...model, dataset:model.dataset || 'paysim'})); state.datasets = session.datasets.map(dataset => ({...dataset, ready:dataset.ready ?? true})); state.splits = data.splits; state.timeline = data.timeline;
     $('history-model').innerHTML += state.models.map(model => `<option value="${esc(model.id)}">${esc(model.name)}</option>`).join('');
+    $('history-dataset').innerHTML += session.datasets.map(dataset => `<option value="${esc(dataset.id)}">${esc(dataset.name)}</option>`).join('');
     $('dataset-select').innerHTML = session.datasets.map(data => `<option value="${esc(data.id)}">${esc(data.name)}</option>`).join('');
     $('data-dataset').innerHTML = session.datasets.map(data => `<option value="${esc(data.id)}">${esc(data.name)}</option>`).join('');
     for (const id of ['overview-dataset','scorecard-dataset']) $(id).innerHTML = $('data-dataset').innerHTML;
@@ -413,14 +407,9 @@ async function start() {
     $('feature-search').addEventListener('input',renderFeatureDictionary);
     $('overview-dataset').addEventListener('change', () => { renderOverview(); renderModels(); });
     $('scorecard-dataset').addEventListener('change', renderModels);
-    $('live-threshold-run').addEventListener('change', syncThresholdLab);
-    $('live-threshold').addEventListener('input', () => {
-      labRequest++; clearTimeout(labTimer);
-      $('live-threshold-value').value = Number($('live-threshold').value).toFixed(6);
-      labTimer = setTimeout(updateThresholdLab, 200);
-    });
     $('job-select').addEventListener('change', event => { state.selected = event.target.value || null; renderJob(); });
-    for (const id of ['history-model','history-status','history-page-size']) $(id).addEventListener('change', () => renderHistory(true));
+    for (const id of ['history-model','history-status','history-dataset','history-page-size']) $(id).addEventListener('change', () => renderHistory(true));
+    for (const key of ['date','f1_score','pr_auc_average_precision']) $(`history-sort-${key}`).addEventListener('click', () => sortHistory(key));
     $('history-prev').addEventListener('click', () => { state.historyPage--; renderHistory(); });
     $('history-next').addEventListener('click', () => { state.historyPage++; renderHistory(); });
     $('compare-a').addEventListener('change', updateCompare); $('compare-b').addEventListener('change', updateCompare);
