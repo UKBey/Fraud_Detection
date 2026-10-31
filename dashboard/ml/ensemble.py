@@ -92,6 +92,19 @@ def measures(y,score,cut):
                 pr_auc_average_precision=float(average_precision_score(y,score)),true_positives=tp,false_positives=fp,false_negatives=fn,true_negatives=tn)
 
 
+def best_base_model(records,validation,x,cuts):
+    """Use raw base scores on the ensemble ranking window, before test access."""
+    rank=chronological_parts(validation)['ranking'];y=validation.label.to_numpy(dtype=np.uint8)
+    rows=[]
+    for index,(record,cut) in enumerate(zip(records,cuts)):
+        if cut is None or not np.isfinite(cut) or not 0<=cut<=1:raise ValueError('Invalid base-model reference threshold.')
+        rows.append(dict(id='base:'+record['id'],run_id=record['id'],model=record['model'],dataset=record['dataset'],
+            members=record['model_name'],member_index=index,size=1,method='base',threshold=float(cut),
+            selection='validation ranking window; raw PR-AUC then F1; frozen base thresholds',
+            **{'validation_'+k:v for k,v in measures(y[rank],x[rank,index],cut).items()}))
+    return min(rows,key=lambda r:(-r['validation_pr_auc_average_precision'],-r['validation_f1_score'],r['model'],r['run_id']))
+
+
 def prepare_validation(directory,root):
     directory = Path(directory);out = directory/'artifacts'
     record = json.loads((directory/'run.json').read_text(encoding='utf-8'))
@@ -115,7 +128,8 @@ def prepare_validation(directory,root):
 
 def run(out,job,root=ROOT,prepare=True):
     out,root = Path(out),Path(root);out.mkdir(parents=True,exist_ok=True)
-    params = job['parameters'];directories = [root/'output/runs'/rid for rid in job['depends_on']]
+    params = dict(job['parameters']);params['min_size']=max(2,params.get('min_size',2))
+    directories = [root/'output/runs'/rid for rid in job['depends_on']]
     records = []
     def progress(phase,done=0,total=0):
         save(out/'progress.json',dict(phase=phase,done=done,total=total))
@@ -151,6 +165,8 @@ def run(out,job,root=ROOT,prepare=True):
         member_cuts = [r.get('metrics',{}).get('decision_threshold',r.get('metrics',{}).get('frozen_validation_threshold')) for r in records]
         if any(c is None or not np.isfinite(c) or not 0<=c<=1 for c in member_cuts):
             raise ValueError('A base model has no valid saved decision threshold.')
+        baseline=best_base_model(records,validation,x,member_cuts)
+        save(out/'baseline.json',baseline)
         votes = x>=np.asarray(member_cuts)
         save(out/'calibration.json',dict(models=calibrators,hard_member_thresholds=member_cuts,hard_threshold_source='frozen base-model thresholds; fixed rules remain at 0.60'))
         for size in range(lo,hi+1):
@@ -180,6 +196,8 @@ def run(out,job,root=ROOT,prepare=True):
         if validation.index.intersection(test.index).size and not job['dataset'].startswith('paysim'):
             raise ValueError('Validation and test transaction identities overlap.')
         if float(validation.step.max())>=float(test.step.min()):raise ValueError('Validation and test time windows overlap.')
+        baseline.update({'test_'+k:v for k,v in measures(ty,tx[:,baseline['member_index']],baseline['threshold']).items()})
+        save(out/'baseline.json',baseline)
         test_calibrated=np.column_stack([blend(tx[:,j:j+1],c) for j,c in enumerate(calibrators)]) if calibrators else None
         for index,row in enumerate(finalists,1):
             members=row['member_indices']

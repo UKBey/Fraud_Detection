@@ -17,7 +17,7 @@ from prediction_artifacts import export_predictions
 
 
 class EnsembleTest(unittest.TestCase):
-    def sources(self,root,n=3):
+    def sources(self,root,n=4):
         ids=[]
         for j in range(n):
             rid=f'20261031T000000-{j:08x}';ids.append(rid)
@@ -30,24 +30,34 @@ class EnsembleTest(unittest.TestCase):
                 export_predictions(out,pd.DataFrame({'step':times}),y,p,split)
         return dict(dataset='paysim',depends_on=ids,parameters=dict(methods=['hard','soft','stacking'],min_size=1,max_size=n))
 
-    def test_all_three_methods_singletons_and_frozen_top_ten(self):
+    def test_all_three_methods_exclude_singletons_and_freeze_top_ten(self):
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);job=self.sources(root);out=root/'result'
+            root=Path(temp);job=self.sources(root);out=root/'result/artifacts'
             original=ensemble.matrix;reads=[]
             def checked(dirs,split):
                 if split=='test':
                     frozen=json.loads((out/'finalists.json').read_text())
                     self.assertEqual(len(frozen),10)
                     self.assertTrue(all(not any(k.startswith('test_') for k in r) for r in frozen))
+                    reference=json.loads((out/'baseline.json').read_text())
+                    self.assertEqual(reference['model'],'model0')
+                    self.assertNotIn('test_f1_score',reference)
                 reads.append(split);return original(dirs,split)
             with patch.object(ensemble,'matrix',side_effect=checked):
                 ensemble.run(out,job,root,prepare=False)
             self.assertEqual(reads,['validation','test'])
             with (out/'results.csv').open() as stream:rows=list(csv.DictReader(stream))
-            self.assertEqual(len(rows),21)
+            self.assertEqual(len(rows),33)
             self.assertEqual({r['method'] for r in rows},{'hard','soft','stacking'})
             self.assertEqual(sum(bool(r['test_f1_score']) for r in rows),10)
-            self.assertEqual(sum(r['size']=='1' for r in rows),9)
+            self.assertEqual(sum(r['size']=='1' for r in rows),0)
+            self.assertEqual(json.loads((out/'config.json').read_text())['parameters']['min_size'],2)
+            baseline=json.loads((out/'baseline.json').read_text())
+            self.assertEqual(baseline['test_f1_score'],1.)
+            page=ensemble_service.results(out.parent,{'method':['hard'],'size':['2'],'page':['2'],'page_size':['10']})
+            self.assertEqual(page['baseline'],baseline)
+            self.assertEqual(page['total'],7)
+            self.assertEqual(page['candidate_total'],6)
             hard=next(r for r in rows if r['id']=='hard:0,1')
             self.assertEqual(int(hard['validation_true_positives']),0)
             self.assertEqual(int(hard['validation_false_positives']),0)
@@ -58,15 +68,50 @@ class EnsembleTest(unittest.TestCase):
             ensemble.run(root/'changed_test',job,root,prepare=False)
             changed=[(r['id'],r['threshold'],r['validation_pr_auc_average_precision']) for r in json.loads((root/'changed_test/finalists.json').read_text())]
             self.assertEqual(frozen,changed)
+            changed_reference=json.loads((root/'changed_test/baseline.json').read_text())
+            self.assertEqual(changed_reference['run_id'],baseline['run_id'])
+            self.assertEqual(changed_reference['validation_pr_auc_average_precision'],baseline['validation_pr_auc_average_precision'])
 
     def test_alignment_is_by_identity_and_rejects_inconsistent_labels(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);job=self.sources(root);dirs=[root/'output/runs'/rid for rid in job['depends_on']]
             path=dirs[1]/'artifacts/validation_predictions.csv'
             frame=pd.read_csv(path,float_precision='round_trip').iloc[::-1];frame.to_csv(path,index=False,float_format='%.17g')
-            _,x=ensemble.matrix(dirs,'validation');self.assertEqual(x.shape,(64,3))
+            _,x=ensemble.matrix(dirs,'validation');self.assertEqual(x.shape,(64,4))
             frame.loc[frame.index[0],'label']=1-int(frame.iloc[0].label);frame.to_csv(path,index=False)
             with self.assertRaisesRegex(ValueError,'labels'):ensemble.matrix(dirs,'validation')
+
+    def test_reference_sorts_and_paginates_with_results_without_changing_saved_ranks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp);out=directory/'artifacts';out.mkdir()
+            rows=[dict(rank=i+1,id=f'hard:{i}',method='hard',size=2,validation_pr_auc_average_precision=.95-i*.025,validation_f1_score=.2+i*.03) for i in range(20)]
+            path=out/'results.csv'
+            with path.open('w',newline='') as stream:
+                writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
+            before=path.read_bytes()
+            baseline=dict(id='base:best',method='base',size=1,validation_pr_auc_average_precision=.61,validation_f1_score=.68)
+            (out/'baseline.json').write_text(json.dumps(baseline))
+            pages=[ensemble_service.results(directory,{'page':[str(page)],'page_size':['10']}) for page in (1,2,3)]
+            self.assertEqual(pages[0]['total'],21);self.assertEqual(pages[0]['candidate_total'],20)
+            self.assertFalse(any(r.get('is_reference') for r in pages[0]['items']))
+            combined=[r for page in pages for r in page['items']]
+            self.assertEqual(len(combined),21)
+            self.assertEqual([r['rank'] for r in combined],list(range(1,22)))
+            self.assertEqual([r['rank'] for r in combined if r.get('is_reference')],[15])
+            f1=ensemble_service.results(directory,{'sort':['validation_f1_score'],'direction':['desc'],'page_size':['25']})
+            self.assertEqual([float(r['validation_f1_score']) for r in f1['items']],sorted([float(r['validation_f1_score']) for r in combined],reverse=True))
+            ascending=ensemble_service.results(directory,{'sort':['validation_pr_auc_average_precision'],'direction':['asc'],'page_size':['25']})
+            self.assertEqual(ascending['items'][6]['id'],'base:best')
+            self.assertEqual(before,path.read_bytes())
+
+    def test_requested_minimum_three_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);job=self.sources(root);job['parameters']['min_size']=3
+            out=root/'result';ensemble.run(out,job,root,prepare=False)
+            with (out/'results.csv').open() as stream:rows=list(csv.DictReader(stream))
+            self.assertEqual(len(rows),15)
+            self.assertEqual({int(r['size']) for r in rows},{3,4})
+            self.assertEqual(json.loads((out/'config.json').read_text())['parameters']['min_size'],3)
 
     def test_chronological_partitions_keep_whole_timestamps(self):
         frame=pd.DataFrame({'step':np.repeat(range(8),4),'label':np.tile([0,1,0,1],8)})
@@ -134,10 +179,15 @@ class EnsembleTest(unittest.TestCase):
         runs=[dict(id=f'id{i}',model=m,dataset='paysim',catalog_version=2,status='queued',created_at='2026-10-31') for i,m in enumerate(models)]
         plans,errors=ensemble_service.validate(dict(dataset='paysim'),runs)
         self.assertFalse(errors);self.assertEqual(len(plans[0]['depends_on']),13)
-        self.assertEqual(plans[0]['parameters']['min_size'],1);self.assertEqual(plans[0]['parameters']['max_size'],13)
+        self.assertEqual(plans[0]['parameters']['min_size'],2);self.assertEqual(plans[0]['parameters']['max_size'],13)
         _,errors=ensemble_service.validate(dict(dataset='all'),runs);self.assertEqual(len(errors),4)
         with self.assertRaises(ValueError):ensemble_service.validate(dict(dataset='paysim',methods=['invalid']),runs)
         with self.assertRaises(ValueError):ensemble_service.validate(dict(dataset='paysim',min_size=0),runs)
+        with self.assertRaises(ValueError):ensemble_service.validate(dict(dataset='paysim',min_size=1),runs)
+        plans,_=ensemble_service.validate(dict(dataset='paysim',min_size=3,max_size=5),runs)
+        self.assertEqual(plans[0]['parameters']['min_size'],3)
+        with self.assertRaises(ValueError):ensemble_service.validate(dict(dataset='paysim',min_size=4,max_size=3),runs)
+        with self.assertRaises(ValueError):ensemble_service.validate(dict(dataset='paysim',models=[models[0]]),runs)
 
     def test_queue_waits_for_base_models_and_fails_on_cancelled_dependency(self):
         with tempfile.TemporaryDirectory() as temp:

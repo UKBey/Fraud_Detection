@@ -1,10 +1,20 @@
 # Hard voting, soft voting ve stacking
 
 Dashboard’daki **Model birleşimleri** ekranı, seçilen her veri ayarı için
-bir temel modelden 13 temel modele kadar bütün grupları tarar. 13 modelde
-8.191 grup, üç yöntemde 24.573 aday vardır. Beş veri ayarı toplam 122.865 adaydır.
-Tekli gruplar da dahildir. Bir aday, yöntem ve model grubunun birleşimidir;
+iki temel modelden 13 temel modele kadar bütün grupları tarar. 13 modelde
+8.178 grup, üç yöntemde 24.534 aday vardır. Beş veri ayarı toplam 122.670 adaydır.
+Tekli gruplar taranmaz. Bir aday, yöntem ve model grubunun birleşimidir;
 aynı grup farklı yöntemlerle ayrı adaylar oluşturur.
+Minimum ve maksimum grup boyutu 2–13 aralığında seçilebilir; örneğin 4–6 seçimi
+yalnızca dörtlü, beşli ve altılı grupları tarar.
+
+Sıralama tablosundaki renkli **Referans** satırı, taramaya katılan temel modeller
+arasından aynı doğrulama sıralama bölümünde ham skor PR-AUC, eşitlikte F1 ile
+seçilen en iyi tek modeldir. Kayıtlı karar eşiği korunur; kalibrasyon uygulanmaz.
+Referans seçili metriğe göre birleşimlerle birlikte sıralanır ve yalnızca kendi
+konumunun bulunduğu sayfada görünür. Görünen sıra numaraları referansı içerir;
+birleşim aday sayısı ve ilk 10 finalist listesi değişmez. Referansın test
+skorları da seçim tamamlandıktan sonra hesaplanır.
 
 ## Tahminler ve çalışma seçimi
 
@@ -49,8 +59,7 @@ dondurulmuş finalist listesini değiştirmez. Daha önce incelenmiş bir benchm
 - **Hard voting:** Her temel modelin kayıtlı karar eşiği korunur. Fraud oylarının
   oranı skor olur; yalnızca yarıdan fazlası fraud derse alarm üretilir. Beraberlik
   alarm değildir. Sabit kuralların %60 eşiği değiştirilmez. AP oy oranından
-  hesaplanır; tekli hard voting’in AP’si, temel modelin sürekli skor AP’sinden
-  farklı olabilir.
+  hesaplanır; bu değer temel modellerin sürekli skor AP’sinden farklı olabilir.
 - **Soft voting:** Her temel skor, ilk parçada öğrenilen tek değişkenli sigmoid
   kalibrasyonundan geçirilir. Kalibre edilmiş skorların eşit ağırlıklı ortalaması
   alınır. İkinci parçada F1 eşiği seçilir. Kalibrasyon, iyi kalibrasyon garantisi

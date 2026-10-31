@@ -34,7 +34,7 @@ def main():
             session=json.load(urlopen(base+'/api/session'))
             def post(path,payload,token=None):
                 return json.load(urlopen(Request(base+path,data=json.dumps(payload).encode(),headers={'Content-Type':'application/json','Origin':base,'X-Dashboard-Token':token or session['token']})))
-            payload=dict(dataset='paysim',models=['xgboost','forest'],methods=['hard','soft','stacking'],min_size=1,max_size=2)
+            payload=dict(dataset='paysim',models=['xgboost','forest','logistic'],methods=['hard','soft','stacking'],min_size=3,max_size=3)
             try:post('/api/ensembles',payload,'invalid');raise AssertionError('CSRF protection failed')
             except HTTPError as error:assert error.code==403
             created=post('/api/ensembles',payload);assert not created['errors']
@@ -49,9 +49,11 @@ def main():
                 time.sleep(.1)
             assert record['status']=='completed',(record,(path/'run.log').read_text(encoding='utf-8'))
             data=json.load(urlopen(base+'/api/ensemble-results?id='+job['id']))
-            assert data['total']==9 and len(data['finalists'])==9
-            filtered=json.load(urlopen(base+'/api/ensemble-results?id='+job['id']+'&method=stacking&size=2'))
-            assert filtered['total']==1
+            assert data['total']==4 and data['candidate_total']==3 and len(data['finalists'])==3
+            assert data['baseline']['run_id'] in job['depends_on'] and data['baseline']['size']==1
+            filtered=json.load(urlopen(base+'/api/ensemble-results?id='+job['id']+'&method=stacking&size=3'))
+            assert filtered['total']==2 and filtered['candidate_total']==1
+            assert filtered['baseline']==data['baseline']
             extra=post('/api/ensembles',payload)['runs'][0]
             assert post('/api/cancel',{'id':extra['id']})['status']=='cancelled'
             assert b'ensemble-form' in urlopen(base+'/').read()
