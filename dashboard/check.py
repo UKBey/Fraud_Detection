@@ -30,7 +30,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix='fraud-smoke-') as temp:
             run([model_python('xgboost'),BASE/'tests/fixtures.py',temp])
             for group,model in [('standard','xgboost'),('boosting','lightgbm'),('gnn','graphsage')]:
-                run([model_python(model),BASE/'tests/smoke_models.py','--root',temp,'--group',group])
+                run([model_python(model),BASE/'tests/smoke_models.py','--root',temp,'--group',group,'--replay'])
+            run([model_python('xgboost'),BASE/'tests/integration_ensemble.py','--root',temp])
     print('All requested checks passed.',flush=True)
 
 

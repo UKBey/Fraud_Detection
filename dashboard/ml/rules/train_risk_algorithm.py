@@ -38,10 +38,8 @@ def train(out, dataset, root=ROOT, threshold=None):
     config = {"parameters": {"method": "smoothed_feature_evidence_v2", "reference": "labeled_train_only", "threshold": threshold, "threshold_source": threshold_source, "score": "relative risk, not a calibrated fraud probability"}, "features": features.columns.tolist(), "splits": split_info, "importance_kind": "none", "dataset": dataset}
     for name, obj in (("risk_model.json", {"version": 2, "reference": reference, "features": features.columns.tolist(), "threshold": threshold}), ("risk_config.json", config), ("risk_validation_metrics.json", validation), ("risk_test_metrics.json", metrics), ("risk_training_history.json", {})):
         (out / name).write_text(json.dumps(obj, indent=2, allow_nan=False), encoding="utf-8")
-    test = context.loc[test_mask].copy().reset_index(drop=True)
-    test.insert(0, "row", np.arange(len(test)))
-    test["label"] = labels[test_mask]
-    test["probability"] = probabilities.astype(np.float64)
-    test.to_csv(out / "test_predictions.csv", index=False)
+    from prediction_artifacts import export_predictions
+    export_predictions(out,context.loc[test_mask],labels[test_mask],probabilities,'test')
+    export_predictions(out,context.loc[val_mask],labels[val_mask],val_scores,'validation')
     print(f"Risk algorithm completed: F1={metrics['f1_score']:.4f}", flush=True)
     return out / "risk_test_metrics.json"

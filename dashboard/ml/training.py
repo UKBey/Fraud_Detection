@@ -9,19 +9,21 @@ from sklearn.metrics import average_precision_score, precision_recall_curve
 
 from dataset_adapters import ROOT, load, prepare_paysim
 from legacy.train_ieee_cis import scores
+from prediction_artifacts import export_predictions, data_revision
 
 
 def write_json(path,obj):
     Path(path).write_text(json.dumps(obj,indent=2,ensure_ascii=False,allow_nan=False),encoding='utf-8')
 
 
-def encode(x,train_mask):
+def encode(x,train_mask,categories=None):
+    supplied = categories
     result,categories = {},{}
     for name in x:
         column = x[name]
         if not pd.api.types.is_numeric_dtype(column):
             values = column.astype('string')
-            categories[name] = sorted(values[train_mask].dropna().unique().tolist())
+            categories[name] = supplied[name] if supplied is not None else sorted(values[train_mask].dropna().unique().tolist())
             codes = pd.Categorical(values,categories=categories[name]).codes.astype('float32')
             codes[codes<0] = np.nan
             result[name] = codes
@@ -42,16 +44,23 @@ def train(out,dataset,family,params,root=ROOT):
             metric = run(out,dataset,root,evaluate=True)
             config = json.loads((out/'fixed_config.json').read_text())
             config['features'] = config['inputs']
+            # A separate directory preserves the label-free test export and its configuration.
+            import tempfile
+            with tempfile.TemporaryDirectory(dir=out) as temp:
+                run(temp,dataset,root,split='validation',evaluate=True)
+                shutil.copyfile(Path(temp)/'validation_predictions.csv',out/'validation_predictions.csv')
         else:
             from rules.train_risk_algorithm import train as run
             metric = run(out,dataset,root)
             config = json.loads((out/'risk_config.json').read_text())
             shutil.copyfile(out/'risk_validation_metrics.json',out/'validation_metrics.json')
         config.update(dataset=dataset,model=family,catalog_version=2)
+        config['data_revision'] = data_revision(dataset,root)
         write_json(out/'config.json',config)
         shutil.copyfile(metric,out/'test_metrics.json')
         return out/'test_metrics.json'
     x,y,masks,context,payload,adapter = load(dataset,family,root)
+    revision = data_revision(dataset,root)
     train_mask,val_mask,test_mask = (masks[s] for s in ('train','validation','test'))
     encoded,categories = encode(x,train_mask)
     weight = float((train_mask.sum()-y[train_mask].sum())/y[train_mask].sum())
@@ -170,15 +179,16 @@ def train(out,dataset,family,params,root=ROOT):
     metrics.update(decision_threshold=threshold,frozen_validation_threshold=threshold,threshold_source='validation_f1',
                    threshold_was_optimized_on_test=False,best_iteration_from_validation=best,training_performed=True)
     config = dict(catalog_version=2,model=family,dataset=dataset,parameters=settings,features=x.columns.tolist(),
+                  data_revision=revision,
                   categorical_train_values=categories,importance_kind=importance,adapter=adapter,
                   splits={s:dict(rows=int(m.sum()),fraud_rows=int(y[m].sum()),first_step=int(context.loc[m,'step'].min()),last_step=int(context.loc[m,'step'].max())) for s,m in masks.items()})
     for name,obj in [('config.json',config),('validation_metrics.json',validation),('test_metrics.json',metrics),('history.json',history)]:
         write_json(out/name,obj)
     if values is not None:
         pd.DataFrame({'feature':feature_names,'gain':values}).to_csv(out/'feature_importance.csv',index=False)
-    test = context.loc[test_mask].copy().reset_index(drop=True)
-    test.insert(0,'row',np.arange(len(test)))
-    test['label'],test['probability'] = y[test_mask],np.asarray(test_scores,dtype='float64')
-    test.to_csv(out/'test_predictions.csv',index=False,float_format='%.17g')
+    if revision != data_revision(dataset,root):
+        raise ValueError('Dataset files changed during training; repeat with stable inputs.')
+    export_predictions(out,context.loc[val_mask],y[val_mask],val_scores,'validation')
+    export_predictions(out,context.loc[test_mask],y[test_mask],test_scores,'test')
     print(f'Complete | F1={metrics["f1_score"]:.6f} | AP={metrics["pr_auc_average_precision"]:.6f} | validation threshold={threshold:.6f}',flush=True)
     return out/'test_metrics.json'

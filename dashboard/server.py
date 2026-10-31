@@ -120,13 +120,13 @@ def alive(pid):
         return False
 
 
-def records():
+def records(include_ensembles=False):
     result = []
     if RUNS.exists():
         for path in RUNS.glob("*/run.json"):
             try:
                 item = read_json(path)
-                if item.get("model") in LEGACY_MODELS or item.get('model') in CATALOG:
+                if item.get("model") in LEGACY_MODELS or item.get('model') in CATALOG or (include_ensembles and item.get('kind')=='ensemble'):
                     if item.get("status") == "running" and not alive(item.get("pid")):
                         item.update(status="interrupted", error="Eğitim süreci sonlandı; logu inceleyin.")
                     if item.get("status") == "queued" and not item.get('catalog_version') and item.get("id") not in PROCESSES:
@@ -216,7 +216,7 @@ def validate(payload):
 
 
 def find_record(run_id):
-    return next((record for record in records() if record["id"] == run_id), None)
+    return next((record for record in records(include_ensembles=True) if record["id"] == run_id), None)
 
 
 def artifact_dir(record):
@@ -408,11 +408,19 @@ def start_job(payload):
 
 def queue_tick():
     with LOCK:
-        items = records()
+        items = records(include_ensembles=True)
         active = {r['id'] for r in items if r['status']=='running' and alive(r.get('pid'))}
         active.update(key for key,process in PROCESSES.items() if process.poll() is None)
         queued = sorted((r for r in items if r['status']=='queued' and r.get('catalog_version')==2 and r['id'] not in active),key=lambda r:r['created_at'])
-        for record in queued[:max(0,MAX_PARALLEL-len(active))]:
+        ready = []
+        lookup = {r['id']:r for r in items}
+        for record in queued:
+            dependencies = [lookup.get(rid) for rid in record.get('depends_on',[])]
+            if any(d is None or d['status'] in ('failed','cancelled','interrupted') for d in dependencies):
+                record.update(status='failed',finished_at=now(),error='Birleşimin bağlı olduğu model çalışması bulunamadı veya tamamlanamadı.')
+                (RUNS/record['id']/'run.json').write_text(json.dumps(record,ensure_ascii=False),encoding='utf-8')
+            elif all(d['status']=='completed' for d in dependencies):ready.append(record)
+        for record in ready[:max(0,MAX_PARALLEL-len(active))]:
             directory = RUNS/record['id']
             log = (directory/'run.log').open('ab')
             try:
@@ -482,6 +490,31 @@ def start_batch(payload):
     return dict(batch_id=batch_id,runs=started,errors=errors,workers=workers)
 
 
+def start_ensembles(payload):
+    from ensemble_service import validate as validate_ensemble
+    plans,errors = validate_ensemble(payload,records())
+    python = model_python('logistic') if plans else None
+    created = []
+    with LOCK:
+        for plan in plans:
+            run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'-'+uuid4().hex[:8]
+            directory = RUNS/run_id;directory.mkdir(parents=True)
+            record = dict(id=run_id,kind='ensemble',model='ensemble',model_name='Hard / Soft Voting / Stacking',catalog_version=2,
+                          status='queued',created_at=now(),python=str(python),**plan)
+            (directory/'run.json').write_text(json.dumps(record,indent=2,ensure_ascii=False),encoding='utf-8');created.append(record)
+    if created:ensure_queue()
+    return dict(runs=created,errors=errors)
+
+
+def stop_children(pid):
+    import psutil
+    try:children = psutil.Process(pid).children(recursive=True)
+    except psutil.NoSuchProcess:return
+    for child in reversed(children):
+        try:child.terminate()
+        except psutil.NoSuchProcess:pass
+
+
 def monitor(run_id, process):
     code = process.wait()
     path = RUNS / run_id / "run.json"
@@ -517,6 +550,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.response(200,dict(token=TOKEN,models=model_list(),datasets=dataset_list(ROOT),workers=MAX_PARALLEL))
         if path == "/api/runs":
             return self.response(200, {"runs": records()})
+        if path=='/api/ensembles':
+            return self.response(200,dict(runs=[r for r in records(include_ensembles=True) if r.get('kind')=='ensemble']))
+        if path=='/api/ensemble-options':
+            from ensemble_service import candidates
+            return self.response(200,dict(datasets={d:candidates(records(),d) for d in DATASETS}))
+        if path=='/api/ensemble-results':
+            from ensemble_service import results
+            query = parse_qs(urlsplit(self.path).query);record = find_record(query.get('id',[''])[0])
+            if not record or record.get('kind')!='ensemble':return self.response(404,dict(error='Birleşim çalışması bulunamadı.'))
+            try:return self.response(200,dict(run=record,**results(RUNS/record['id'],query)))
+            except (OSError,ValueError) as error:return self.response(400,dict(error=str(error)))
         if path in ("/api/detail", "/api/analysis", "/api/system"):
             query = parse_qs(urlsplit(self.path).query)
             record = find_record(query.get("id", [""])[0])
@@ -578,7 +622,7 @@ class Handler(BaseHTTPRequestHandler):
                 stream.seek(max(0, stream.tell() - 30000))
                 return self.response(200, {"log": stream.read().decode("utf-8", errors="replace")})
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
-                  "/app.js": ("app.js", "text/javascript"), "/styles.css": ("styles.css", "text/css")}
+                  "/app.js": ("app.js", "text/javascript"), "/ensemble.js": ("ensemble.js", "text/javascript"), "/styles.css": ("styles.css", "text/css")}
         if path in assets:
             name, kind = assets[path]
             return self.response(200, (ROOT / "dashboard/web" / name).read_bytes(), kind + "; charset=utf-8")
@@ -590,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host() or origin not in expected or self.headers.get("X-Dashboard-Token") != TOKEN:
             return self.response(403, {"error": "Forbidden"})
         path = urlsplit(self.path).path
-        if path not in ("/api/runs", "/api/batch", "/api/cancel"):
+        if path not in ("/api/runs", "/api/batch", "/api/ensembles", "/api/cancel"):
             return self.response(404, {"error": "Not found"})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -599,6 +643,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if path=='/api/batch':
                 return self.response(202,start_batch(payload))
+            if path=='/api/ensembles':
+                return self.response(202,start_ensembles(payload))
             if path == "/api/cancel":
                 run_id = payload.get("id") if isinstance(payload, dict) else None
                 with LOCK:
@@ -622,12 +668,14 @@ class Handler(BaseHTTPRequestHandler):
                             command = candidate.cmdline()
                             if len(command) < 4 or Path(command[-2]).resolve() != (ROOT / "dashboard/ml/dashboard_worker.py").resolve() or Path(command[-1]).resolve() != (RUNS / run_id).resolve():
                                 raise ValueError("Çalışma süreci doğrulanamadı.")
+                            if record.get('kind')=='ensemble':stop_children(candidate.pid)
                             candidate.terminate()
                         except Exception as error:
                             raise ValueError("Sunucu yeniden başlatıldıktan sonra süreç doğrulanamadı.") from error
                     else:
                         if process.poll() is not None:
                             raise ValueError("Aktif çalışma bulunamadı.")
+                        if queued_record and queued_record.get('kind')=='ensemble':stop_children(process.pid)
                         process.terminate()
                     run_path = RUNS / run_id / "run.json"
                     record = read_json(run_path)

@@ -9,7 +9,7 @@ function element(id) {
     set innerHTML(text) {
       this._html=text;
       if (/<option/.test(text)) this.value=(text.match(/<option value="([^"]*)"/)||[])[1]||'';
-      for (const match of text.matchAll(/<input[^>]*id="([^"]+)"[^>]*>/g)) {
+      for (const match of text.matchAll(/<[a-z][^>]*\bid="([^"]+)"[^>]*>/g)) {
         nodes[match[1]]=element(match[1]);nodes[match[1]].value=(match[0].match(/value="([^"]+)"/)||[])[1]||'';
       }
     },get innerHTML(){return this._html||'';}};
@@ -24,9 +24,10 @@ const docs=id=>({id,name:id,description:'Description',notes:['Note'],files:[],mo
 const context={console,Intl,URLSearchParams,Map,Set,Date,Math,Number,String,performance:{now:()=>0},
  location:{hash:''},window:{addEventListener(){}},matchMedia:()=>({matches:true}),setInterval(){},setTimeout,clearTimeout,
  document:{documentElement:{dataset:{}},getElementById:id=>{assert(nodes[id],'Missing DOM element: '+id);return nodes[id]},addEventListener(){},querySelector(){return null},querySelectorAll:selector=>selector==='.screen'?['overview','models','train','data'].map(id=>nodes[id]):[]},
- fetch:async url=>({ok:true,json:async()=>url==='/api/session'?{token:'test',models,datasets,workers:1}:url==='/api/runs'?{runs:[]}:url.startsWith('/api/data')?{splits:[],timeline:[],documentation:docs(url.includes('dataset=')?url.split('dataset=')[1]:'paysim')}:{} })};
+ fetch:async url=>({ok:true,json:async()=>url==='/api/session'?{token:'test',models,datasets,workers:1}:url==='/api/runs'||url==='/api/ensembles'?{runs:[]}:url==='/api/ensemble-options'?{datasets:Object.fromEntries(datasets.map(d=>[d.id,models.map(m=>({model:m.id,run:null}))]))}:url.startsWith('/api/data')?{splits:[],timeline:[],documentation:docs(url.includes('dataset=')?url.split('dataset=')[1]:'paysim')}:{} })};
 vm.createContext(context);
 vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);
+vm.runInContext(fs.readFileSync(__dirname+'/../web/ensemble.js','utf8'),context);
 vm.runInContext(source,context);
 (async()=>{
  await new Promise(resolve=>setImmediate(resolve));
@@ -42,5 +43,7 @@ vm.runInContext(source,context);
    assert.strictEqual(nodes['data-title'].textContent,dataset.id);
    assert(nodes['feature-dictionary'].innerHTML.includes('feature_1'));
  }
+ context.location.hash='#ensembles';context.screen();await new Promise(resolve=>setImmediate(resolve));
+ assert(nodes['ensemble-progress'].textContent.includes('Henüz'));
  console.log('Full frontend startup, 13 model forms and five dataset routes passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -84,7 +84,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", choices=DATASETS, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--split", choices=("all", "test"), default="test")
+    parser.add_argument("--split", choices=("all", "validation", "test"), default="test")
     parser.add_argument("--evaluate", action="store_true", help="Read labels AFTER prediction to measure performance")
     args = parser.parse_args()
     run(args.output, args.dataset, split=args.split, evaluate=args.evaluate)

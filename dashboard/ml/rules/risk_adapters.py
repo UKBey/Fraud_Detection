@@ -48,7 +48,7 @@ def load(dataset, root=ROOT):
         if "ProductCD" in frame:
             features = add_type_features(features, frame.ProductCD, mask["train"])
         labels = frame.isFraud.to_numpy(dtype=np.uint8)
-        context = pd.DataFrame({"step": times, "type": frame.ProductCD.fillna("unknown") if "ProductCD" in frame else "unknown", "amount": frame.TransactionAmt})
+        context = pd.DataFrame({"transaction_id": frame.TransactionID, "step": times, "type": frame.ProductCD.fillna("unknown") if "ProductCD" in frame else "unknown", "amount": frame.TransactionAmt})
     elif dataset in ("elliptic", "elliptic_pre"):
         from legacy.train_elliptic import load_data
         frame, _ = load_data(root / "datasets/eliptic")

@@ -19,10 +19,14 @@ def timestamp():
 def save(run_dir, record):
     temp = run_dir / "run.tmp"
     temp.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
-    temp.replace(run_dir / "run.json")
+    from prediction_artifacts import replace_file
+    replace_file(temp,run_dir / "run.json")
 
 
 def execute(run_dir, record):
+    if record.get('kind')=='ensemble':
+        from ensemble import run
+        return run(run_dir/'artifacts',record)
     if record.get('catalog_version') == 2:
         from training import train
         return train(run_dir/'artifacts',record['dataset'],record['model'],record['parameters'])

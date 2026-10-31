@@ -1,7 +1,31 @@
 """Small complete sources for exercising every real model backend."""
 from pathlib import Path
+import json
 import numpy as np
 import pandas as pd
+
+
+def make_legacy_artifacts(root, include_config=False):
+    """Keep regression tests independent of archived user training history."""
+    paths = dict(full='baseline_models/xgboost_test_metrics.json',
+                 no_balance='no_balance_models/xgboost_no_balance_metrics.json',
+                 behavioral='behavioral_models/behavioral_metrics.json',
+                 graph='graph_baseline_models/graph_metrics.json')
+    metrics = dict(precision=.5, recall=.5, f1_score=.5, pr_auc_average_precision=.5,
+                   roc_auc=.5, accuracy_reference_only=.5, false_positives=1,
+                   false_negatives=1, true_positives=1, true_negatives=1,
+                   test_rows=4, test_fraud_rows=2, decision_threshold=.5)
+    for relative in paths.values():
+        path = Path(root)/'output/legacy'/relative
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps(metrics),encoding='utf-8')
+    if include_config:
+        from legacy.train_xgboost_baseline import DEFAULT_XGBOOST_CONFIG
+        base = Path(root)/'output/legacy/baseline_models'
+        (base/'feature_configuration.json').write_text(json.dumps({
+            'xgboost_config_from_notebook':{**DEFAULT_XGBOOST_CONFIG,'nthread':1},
+            'num_boost_round':3,'early_stopping_rounds':2}),encoding='utf-8')
+    (Path(root)/'output/legacy/behavioral_models/behavioral_validation_metrics.json').write_text(json.dumps(metrics),encoding='utf-8')
 
 
 def make_sources(root):

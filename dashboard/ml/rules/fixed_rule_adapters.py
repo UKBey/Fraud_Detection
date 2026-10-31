@@ -15,12 +15,12 @@ def _read(path, allowed, required):
 
 
 def load_features(dataset, root=ROOT, split="test"):
-    if dataset not in DATASETS or split not in ("all", "test"):
+    if dataset not in DATASETS or split not in ("all", "validation", "test"):
         raise ValueError("Unsupported dataset or prediction period.")
     root = Path(root)
     metadata = {"dataset": dataset, "split": split, "labels_read": False}
     if dataset in ("paysim", "paysim_no_balance"):
-        path = root / ("output/data/paysim/splits/test.csv" if split == "test" else "datasets/paysim/fraud_data.csv")
+        path = root / (f"output/data/paysim/splits/{split}.csv" if split != "all" else "datasets/paysim/fraud_data.csv")
         allowed = ["step", "type", "amount", "oldbalanceOrg", "newbalanceOrig", "oldbalanceDest", "newbalanceDest", "nameDest"]
         if dataset == 'paysim_no_balance':
             allowed = ['step','type','amount']
@@ -96,9 +96,10 @@ def load_features(dataset, root=ROOT, split="test"):
             features["email_mismatch"] = frame.P_emaildomain.ne(frame.R_emaildomain).astype(float).where(known)
         context = pd.DataFrame({"transaction_id": frame.TransactionID, "step": frame.TransactionDT,
                                 "type": "unknown", "amount": frame.TransactionAmt})
-        if split == "test":
+        if split != "all":
             cutoff = frame.TransactionDT.iloc[int(len(frame) * .85)]
-            keep = frame.TransactionDT >= cutoff
+            start = frame.TransactionDT.iloc[int(len(frame) * .70)]
+            keep = frame.TransactionDT >= cutoff if split=='test' else (frame.TransactionDT>=start)&(frame.TransactionDT<cutoff)
             features, context = features.loc[keep], context.loc[keep]
         metadata.update(source=str(path.relative_to(root)), entity_keys=keys,
                         protocol="strict-prior event lookups; address, email and optional device refine card proxies; T/F flags; no claim of verified customer identity")
@@ -128,7 +129,8 @@ def load_features(dataset, root=ROOT, split="test"):
             depth += supported
         features["chain_depth"] = depth
         context = frame.assign(type="unknown", amount=np.nan)
-        keep = frame.step.between(35, 42) if dataset == "elliptic_pre" and split == "test" else frame.step.between(43, 49) if split == "test" else frame.step.between(1, 42 if dataset == "elliptic_pre" else 49)
+        bounds = ((35,42) if dataset=='elliptic_pre' else (43,49)) if split=='test' else ((29,34) if dataset=='elliptic_pre' else (35,42)) if split=='validation' else (1,42 if dataset=='elliptic_pre' else 49)
+        keep = frame.step.between(*bounds)
         features, context = features.loc[keep], context.loc[keep]
         metadata.update(source=str(path.relative_to(root)), protocol="offline same-step graph motifs with three fixed neighborhood rounds; no labels; anonymous numeric features ignored")
     times = pd.to_numeric(context.step, errors="raise")

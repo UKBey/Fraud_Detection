@@ -78,6 +78,13 @@ güçlendirme çalışması değildir.
 
 ## Toplu çalışmalar
 
+**Model birleşimleri** ekranında hard voting, soft voting ve stacking ile
+1’li–13’lü bütün gruplar taranabilir. Sıralama doğrulama PR-AUC, eşitlikte F1
+üzerindendir; sadece ilk 10 aday final testinde değerlendirilir. Temel modeller
+yeniden eğitilmez. Eksik doğrulama tahminleri kayıtlı modellerden kurtarılır.
+Stacking ve soft voting kalibrasyonu ayrı bir üst öğrenme adımıdır.
+[Ayrıntılı birleşim protokolü](dashboard/docs/ENSEMBLES.md).
+
 Eğitim merkezinde üç kapsam seçilebilir:
 1. Seçili model ve seçili veri kümesi.
 2. Seçili modeli beş veri seçeneğinde çalıştırma.

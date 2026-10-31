@@ -16,6 +16,7 @@ import legacy.evaluate_graphsage as evaluation
 import dashboard_worker
 from gnn.graphsage_config import default_config
 from gnn.gnn_runtime import diagnostics, preflight, prepared_data_complete
+from fixtures import make_legacy_artifacts
 
 
 @unittest.skipUnless(__import__('importlib').util.find_spec('pyg_lib'), 'Use the GNN environment for temporal sampler tests')
@@ -26,6 +27,7 @@ class RunAllTest(unittest.TestCase):
     def test_training_and_final_test(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            make_legacy_artifacts(root)
             directory = root / "output/data/paysim/graphsage"
             directory.mkdir(parents=True)
             # Non destination-sorted edges include same-step and future messages.
@@ -52,6 +54,10 @@ class RunAllTest(unittest.TestCase):
             with patch.object(utils, "DATA_DIRECTORY", directory), patch.object(utils, "METADATA_FILE", meta), \
                  patch.object(training, "MODEL_DIRECTORY", models), patch.object(evaluation, "MODEL_DIRECTORY", models), \
                  patch.object(training, "GRAPHSAGE_CONFIG", config, create=True), \
+                 patch.object(evaluation, "FULL_DIRECTORY", root / "output/legacy/baseline_models"), \
+                 patch.object(evaluation, "NO_BALANCE_DIRECTORY", root / "output/legacy/no_balance_models"), \
+                 patch.object(evaluation, "BEHAVIORAL_DIRECTORY", root / "output/legacy/behavioral_models"), \
+                 patch.object(evaluation, "GRAPH_XGBOOST_DIRECTORY", root / "output/legacy/graph_baseline_models"), \
                  patch("gnn.gnn_runtime.ROOT", root):
                 self.assertTrue(prepared_data_complete())
                 training.main()

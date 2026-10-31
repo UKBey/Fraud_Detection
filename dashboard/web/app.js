@@ -43,7 +43,8 @@ function screen() {
   const target = document.getElementById(id) || $('overview');
   document.querySelectorAll('.screen').forEach(item => item.classList.toggle('active', item === target));
   document.querySelectorAll('.nav-link').forEach(item => item.classList.toggle('active', item.dataset.screen === target.id));
-  $('screen-title').textContent = ({overview:'Genel bakış',models:'Sonuç geçmişi',train:'Eğitim merkezi',data:'Veri ve sinyaller'})[target.id];
+  $('screen-title').textContent = ({overview:'Genel bakış',models:'Sonuç geçmişi',ensembles:'Model birleşimleri',train:'Eğitim merkezi',data:'Veri ve sinyaller'})[target.id];
+  if(target.id==='ensembles')loadEnsembles();
   if (target.id === 'data' && (!dataLoaded || datasetRoute && $('data-dataset').value !== datasetRoute)) {
     if (state.datasets.some(d => d.id === datasetRoute)) $('data-dataset').value = datasetRoute;
     dataLoaded = true; loadData();
@@ -371,6 +372,7 @@ async function refresh() {
   
     if (!state.selected && active) state.selected = active.id;
     renderOverview(); renderModels(); await renderJob();
+    if(location.hash.split('/')[0]==='#ensembles')await loadEnsembles();
   } catch (error) { $('global-error').hidden = false; $('global-error').textContent = error.message; }
 }
 
@@ -400,7 +402,7 @@ async function start() {
     for (const id of ['overview-dataset','scorecard-dataset']) $(id).innerHTML = $('data-dataset').innerHTML;
     $('workers').value = session.workers || 1;
     $('dataset-pages').innerHTML = session.datasets.map(d => `<a href="#data/${esc(d.id)}">${esc(d.name)}</a>`).join('');
-    updateDatasetModels(); setupHelp(); renderData(); screen();
+    updateDatasetModels(); setupHelp(); setupEnsembles(); renderData(); screen();
     $('model-select').addEventListener('change', updateFields);
     $('dataset-select').addEventListener('change', updateDatasetModels);
     $('data-dataset').addEventListener('change', () => { location.hash='data/'+$('data-dataset').value; loadData(); });

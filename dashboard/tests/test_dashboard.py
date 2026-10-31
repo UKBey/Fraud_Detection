@@ -20,6 +20,7 @@ import server
 import dashboard_worker
 import legacy.train_ieee_cis as train_ieee_cis
 from analysis import analyze
+from fixtures import make_legacy_artifacts
 
 
 class DashboardTest(unittest.TestCase):
@@ -203,13 +204,15 @@ class DashboardTest(unittest.TestCase):
                 request = Request(base + "/api/runs", data=b"{}", headers={"Content-Type": "application/json", "Origin": base, "X-Dashboard-Token": session["token"]})
                 self.assertEqual(json.load(urlopen(request))["id"], "test")
                 start.assert_called_once()
-            detail = json.load(urlopen(base + "/api/detail?id=legacy-behavioral"))
-            self.assertEqual(detail["run"]["model"], "behavioral_xgboost")
-            self.assertEqual(detail['run']['dataset'],'paysim_no_balance')
-            self.assertIsNotNone(detail["validation"])
-            with self.assertRaises(HTTPError) as context:
-                urlopen(base + "/api/analysis?id=legacy-behavioral&threshold=0.5")
-            self.assertEqual(context.exception.code, 404)
+            with tempfile.TemporaryDirectory() as temp, patch.object(server,'ROOT',Path(temp)):
+                make_legacy_artifacts(Path(temp))
+                detail = json.load(urlopen(base + "/api/detail?id=legacy-behavioral"))
+                self.assertEqual(detail["run"]["model"], "behavioral_xgboost")
+                self.assertEqual(detail['run']['dataset'],'paysim_no_balance')
+                self.assertIsNotNone(detail["validation"])
+                with self.assertRaises(HTTPError) as context:
+                    urlopen(base + "/api/analysis?id=legacy-behavioral&threshold=0.5")
+                self.assertEqual(context.exception.code, 404)
             with tempfile.TemporaryDirectory() as temp:
                 runs = Path(temp)
                 run = runs / "owned-job"
@@ -327,7 +330,8 @@ class DashboardTest(unittest.TestCase):
             (splits / "split_summary.csv").write_text("split,first_step,last_step\ntrain,1,36\nvalidation,37,48\ntest,49,60\n", encoding="utf-8")
             base = root / "output/legacy/baseline_models"
             base.mkdir(parents=True)
-            config = json.loads((ROOT / "output/legacy/baseline_models/feature_configuration.json").read_text(encoding="utf-8"))
+            make_legacy_artifacts(root, include_config=True)
+            config = json.loads((base / "feature_configuration.json").read_text(encoding="utf-8"))
             config["xgboost_config_from_notebook"]["nthread"] = 1
             (base / "feature_configuration.json").write_text(json.dumps(config), encoding="utf-8")
             run = root / "run"
@@ -365,7 +369,8 @@ class DashboardTest(unittest.TestCase):
             splits, features, edges, base = [root / name for name in ("output/data/paysim/splits", "output/data/paysim/behavioral", "output/data/paysim/graph", "output/legacy/baseline_models")]
             for directory in (splits, features, edges, base):
                 directory.mkdir(parents=True)
-            config = json.loads((ROOT / "output/legacy/baseline_models/feature_configuration.json").read_text(encoding="utf-8"))
+            make_legacy_artifacts(root, include_config=True)
+            config = json.loads((base / "feature_configuration.json").read_text(encoding="utf-8"))
             config["xgboost_config_from_notebook"]["nthread"] = 1
             (base / "feature_configuration.json").write_text(json.dumps(config), encoding="utf-8")
             categories = ["PAYMENT", "TRANSFER"]
@@ -382,6 +387,12 @@ class DashboardTest(unittest.TestCase):
                             writer.writerow([step, category, amount, *([fraud] if extra else []), fraud])
             params = {"rounds": 3, "early_stopping": 2, "max_depth": 2, "learning_rate": 0.1, "device": "cpu"}
             overrides = [(no_balance, "TRAIN_FILE", splits / "train.csv"), (no_balance, "VALIDATION_FILE", splits / "validation.csv"), (no_balance, "TEST_FILE", splits / "test.csv"),
+                         (no_balance, "FULL_TEST_METRICS_FILE", base / "xgboost_test_metrics.json"),
+                         (behavioral_eval, "FULL_METRICS_FILE", base / "xgboost_test_metrics.json"),
+                         (behavioral_eval, "NO_BALANCE_METRICS_FILE", root / "output/legacy/no_balance_models/xgboost_no_balance_metrics.json"),
+                         (graph_eval, "FULL_DIRECTORY", base),
+                         (graph_eval, "NO_BALANCE_DIRECTORY", root / "output/legacy/no_balance_models"),
+                         (graph_eval, "BEHAVIORAL_MODEL_DIRECTORY", root / "output/legacy/behavioral_models"),
                          (behavioral, "FEATURE_DIRECTORY", features), (behavioral, "METADATA_FILE", features / "behavioral_feature_metadata.json"),
                          (behavioral_eval, "TEST_FILE", features / "test_behavioral.csv"),
                          (graph, "BEHAVIORAL_DIRECTORY", features), (graph, "GRAPH_DIRECTORY", edges),
