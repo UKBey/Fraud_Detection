@@ -1,84 +1,238 @@
 \section{Background}
 \label{sec:background_study}
-This section introduces the modeling approaches, dataset characteristics and
-evaluation concepts needed to interpret the implemented system.
 
-\subsection{Tabular and graph-based detection}
-Logistic regression provides a linear reference, while random forests combine
-decision trees. Gradient boosting builds additive tree ensembles. The project
-includes XGBoost~\cite{chen2016xgboost}, LightGBM~\cite{ke2017lightgbm} and
-CatBoost~\cite{prokhorenkova2018catboost}. These implementations provide
-alternative approaches to numerical and categorical attributes. Their local
-performance is established experimentally, not inferred from complexity alone.
+Financial fraud detection combines statistical classification with information
+about transactions, entities and relationships. This section reviews the data
+sources, learning principles and literature that motivate the project. Detailed
+adapters, rule parameters and experimental block counts are reserved for the
+methodology chapter.
 
-GraphSAGE constructs representations by aggregating neighborhood
-information~\cite{hamilton2017graphsage}. The project also includes graph
-convolutional networks (GCN) and graph attention networks (GAT) for Elliptic.
-In PAYSim, historical edges connect account identifiers. In
-IEEE-CIS, relations are constructed from card, device and email-domain proxies;
-these do not identify unique people or devices. An Elliptic node represents a
-transaction rather than an account. These distinctions affect what graph
-learning can contribute to a particular task.
+\subsection{Transaction data and prediction targets}
+PAYSim, IEEE-CIS and Elliptic represent different financial settings. PAYSim
+was developed to support mobile-money research through simulation, reducing
+the need to expose private transaction records~\cite{lopez2016paysim}. Its
+benchmark includes transaction types, amounts, account identifiers and balances.
+The class label is \texttt{isFraud}; the separate \texttt{isFlaggedFraud} field
+records an existing flagging rule and is excluded from this project's inputs.
 
-\subsection{Dataset characteristics}
-PAYSim was introduced as a simulator for generating mobile-money transactions
-for financial research~\cite{lopez2016paysim}. The local source contains
-6,362,620 transactions and includes types, amounts, balances and account
-identifiers. Its synthetic origin limits conclusions about deployment on real
-banking transactions.
+IEEE-CIS provides anonymized e-commerce transaction and identity files, joined
+by \texttt{TransactionID}~\cite{ieeecis2019}. Identity records are available
+for only part of the transaction population. Card, device and address fields
+can support entity-level associations, although combinations of anonymized
+attributes are not verified personal identities. The publicly unlabeled
+competition test file and an internally labeled evaluation partition serve
+different purposes.
 
-IEEE-CIS supplies transaction and identity files joined by
-\texttt{TransactionID}; not every transaction has an identity record. Its time
-field is an offset from an undisclosed reference~\cite{ieeecis2019}. The local
-labeled transaction file has 590,540 rows. The competition's separate test file
-lacks public labels and is not used as the project's scored holdout.
+Elliptic is a Bitcoin transaction graph whose edges represent payment
+flows~\cite{weber2019elliptic}. Its local files contain 203,769 nodes, 234,355
+edges and 49 time steps. The original class codes are \texttt{1} for illicit,
+\texttt{2} for licit and \texttt{unknown}. Known classes map to positive and
+negative targets; unknown labels are excluded from supervised targets and
+metrics, while their nodes may provide graph context. There are 4,545 illicit,
+42,019 licit and 157,205 unknown nodes. The illicit share is 2.23\% of all nodes,
+but 9.76\% of the 46,564 labeled nodes. The 165 numerical feature columns
+exclude the identifier and time step: 93 describe local attributes and 72
+provide aggregated neighborhood information.
 
-Elliptic contains 203,769 nodes and 234,355 directed edges. Its labels distinguish
-licit, illicit and unknown transactions. The original study describes 49
-snapshots and a performance disruption around step 43 associated with a
-dark-market shutdown~\cite{weber2019elliptic}. Pre-change and post-change periods
-are therefore evaluated separately here. Unknown labels are excluded from
-supervised loss and evaluation rather than treated as licit.
+\begin{table}[htbp]
+\centering\small
+\caption[Data sources and representations]{Data sources and representations used in the project. Dataset size does not imply comparable label semantics or feature availability.}
+\label{tab:background-sources}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Source & Local benchmark size & Main representation and target \\
+\midrule
+PAYSim & 6,362,620 transactions & Simulated mobile-money events; fraud label. \\
+IEEE-CIS & 590,540 labeled transactions & Anonymized transaction and optional identity attributes; fraud label. \\
+Elliptic & 203,769 transaction nodes & Payment-flow graph with local and aggregate features; illicit/licit labels for known nodes. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\FloatBarrier
 
-\subsection{Evaluation under imbalance and time}
-Chronological partitioning evaluates a detector on a later period than its
-training period. Learned category mappings, transformations and class weights
-must use the designated training partition. Validation data supports model and
-threshold selection. The test partition measures the resulting configuration.
+\subsection{Tabular learning and feature representations}
+Logistic regression models the log odds of a positive outcome as a linear
+function of encoded attributes. Random Forest aggregates randomized decision
+trees, while gradient boosting constructs an additive sequence of trees.
+XGBoost emphasizes scalable tree boosting~\cite{chen2016xgboost}; LightGBM
+uses efficient gradient-boosting techniques for large feature
+spaces~\cite{ke2017lightgbm}; CatBoost develops ordered boosting and
+categorical-feature processing~\cite{prokhorenkova2018catboost}.
 
-Precision--recall analysis is useful when positives are
-rare~\cite{saito2015precision}. This project reports average precision (AP),
-stored under a PR-AUC field in the dashboard. For fixed scores, changing the
-threshold changes precision, recall and F1 but does not change AP. A bounded
-risk score is not automatically a calibrated probability of fraud.
+The representation is a separate design choice from the learning algorithm.
+Historical counts, amount summaries or graph-derived degrees can be added to
+a tabular learner. Behavioral XGBoost and Graph + XGBoost are therefore feature
+variants of the same learner, and Extended LightGBM denotes a broader feature
+representation. Missing-value treatment, category encoding and the time at
+which a feature becomes observable are relevant to interpreting such variants.
 
-\subsection{Position of the proposed implementation}
-The common algorithm is an engineering baseline based on smoothed
-class-conditional feature evidence. Its binned log-likelihood ratios are
-closely related to weight-of-evidence (WoE) transformations used in credit
-scorecards~\cite{violante2019woe}, with a sign convention in which positive
-evidence favors fraud. The class-conditional frequency estimates are also
-related to discrete Naive Bayes~\cite{mitchell2020bayes}. However, this score
-uses clipped ratios and a total-variation-weighted mean, without the class
-prior log odds and sum of log-likelihood ratios used to compute the standard
-Naive Bayes posterior log odds.
-It should therefore be described as a WoE-like evidence score, not as a
-standard Naive Bayes posterior or a theoretically novel classifier.
-Published benchmark scores are not inserted into local result tables because
-their feature sets, splits and evaluation procedures differ.
+\subsection{Graph learning and relational evidence}
+For a graph $G=(V,E)$, message-passing methods combine node attributes with
+neighbor information. GraphSAGE learns neighborhood aggregation functions,
+allowing representations to be produced from node features and sampled
+neighbors~\cite{hamilton2017graphsage}. GCN uses degree-normalized graph
+convolution~\cite{kipf2017gcn}, whereas GAT learns attention weights over
+neighbor messages~\cite{velickovic2018gat}.
 
-\subsection{Prior work on the evaluated datasets}
-Sun et al. compare Random Forest, XGBoost, logistic regression and Isolation
-Forest on PAYSim using chronological evaluation and adaptive
-thresholds~\cite{sun2026paysim}. This motivates reporting feature availability
-and threshold policy alongside performance. For IEEE-CIS, the competition
-solution published by the No Fosters for Fraudsters team combines LightGBM
-and CatBoost models through stacking~\cite{kovalev2019ieee}; it is an
-author-published implementation rather than a peer-reviewed comparison with
-our chronological holdout. Weber et al. compare logistic regression, Random
-Forest, MLP and GCN on Elliptic, finding strong Random Forest performance and
-highlighting a post-step-43 disruption~\cite{weber2019elliptic}. These works
-support investigating both trees and graph approaches. Their published scores
-cannot be equated with ours because inputs, temporal partitions and selection
-procedures are not identical.
+Node classification predicts a label for a node; edge classification predicts
+a label for a relationship. Financial applications can use either formulation.
+An account graph naturally associates a transaction with a link, whereas
+Elliptic represents the transaction itself as a node. For a link $(u,v)$,
+one possible decoder combines endpoint embeddings $h_u,h_v$ with transaction
+attributes $x_{uv}$:
+\begin{equation}
+ s(u,v)=\sigma\!\left(\mathrm{MLP}
+ ([h_u\,\Vert\,h_v\,\Vert\,x_{uv}])\right),
+ \label{eq:background-edge-decoder}
+\end{equation}
+where $\Vert$ denotes concatenation and the MLP produces a scalar logit.
+Graph structure can encode useful relationships, but its predictive value
+depends on how those relationships are constructed and observed over time.
+
+\subsection{Risk scores and decision thresholds}
+A detector's score and its binary decision are different objects. For a score
+$s(x)$, a threshold $\tau$ defines
+\begin{equation}
+ \widehat{y}(x)=\mathbf{1}\{s(x)\geq\tau\},
+ \label{eq:initial-decision}
+\end{equation}
+where the indicator is 1 when the condition holds. A supervised evidence scorer
+can derive feature contributions from class-conditional distributions, using
+log-likelihood ratios related to Naive Bayes and weight-of-evidence
+reasoning~\cite{mitchell2020bayes}. A fixed-rule policy instead assigns
+predefined contributions to semantically meaningful conditions. These
+approaches differ in whether their parameters are learned from a dataset.
+
+A bounded score is not automatically a probability estimate. Platt's sigmoid
+calibration work fits a transformation from classifier outputs to estimated
+class probabilities~\cite{platt1999}. Calibration and operating-threshold
+selection address different questions: the former concerns probability
+interpretation, while the latter determines which cases receive an alert.
+Official implementation guidance also discusses this distinction and the
+importance of separate calibration data~\cite{sklearncalibration}.
+
+\subsection{Evaluation with rare positives and temporal change}
+Precision, recall and F1 summarize different consequences of the chosen
+operating threshold:
+\begin{equation}
+ \mathrm{Precision}=\frac{TP}{TP+FP},\qquad
+ \mathrm{Recall}=\frac{TP}{TP+FN},\qquad
+ F_1=\frac{2TP}{2TP+FP+FN}.
+ \label{eq:initial-metrics}
+\end{equation}
+Here TP denotes detected positives, FP denotes false alarms and FN denotes
+missed positives. In this implementation, zero denominators produce zero
+rather than undefined metric values.
+
+Average Precision (AP) summarizes a precision--recall ranking:
+\begin{equation}
+ \mathrm{AP}=\sum_n (R_n-R_{n-1})P_n.
+ \label{eq:initial-ap}
+\end{equation}
+It uses recall increments to weight precision and differs from trapezoidal
+integration of a precision--recall curve~\cite{sklearnap}. The dashboard's
+existing PR-AUC field stores AP. For fixed scores, changing the operating
+threshold affects F1 but not AP. The positive fraction among the evaluated
+labeled examples provides an approximate no-skill AP reference; unknown
+Elliptic nodes are excluded from that denominator.
+
+Saito and Rehmsmeier show why precision--recall analysis is particularly useful
+under class imbalance~\cite{saito2015precision}. Time adds another challenge:
+transaction patterns and class proportions can change between periods.
+Chronological assessment preserves this order, and validation supports choices
+such as checkpoint and threshold selection. The interpretation of a reported
+score depends on those choices as well as the classifier itself.
+
+\subsection{Voting and stacked generalization}
+Classifier combination seeks to use complementary predictions rather than rely
+on one learner. Kittler et al. develop a framework connecting several
+combination rules~\cite{kittler1998}. Hard voting combines binary decisions;
+soft voting averages or weights continuous outputs, usually interpreted as
+probabilities~\cite{sklearnvoting}. Calibration is therefore relevant when
+models have different score scales. A voting policy also needs a rule for ties.
+
+Wolpert introduced stacked generalization, in which predictions from base
+learners become inputs to a second-level learner~\cite{wolpert1992}. Predictions
+used to fit that second level should be obtained on examples held out from the
+corresponding base-model fitting. Cross-validation and chronological held-out
+blending are different ways to arrange these roles. Ting and Witten examine
+meta-learner and representation choices in stacking~\cite{ting1997}.
+The project's dashboard uses the stacking name for temporal blending; its
+precise fitting and selection blocks belong to the experimental protocol.
+
+\subsection{Related work on the study's data sources}
+\subsubsection{Mobile-money simulation and control policies}
+The original PAYSim paper introduces simulation as a response to restricted
+access to transaction data~\cite{lopez2016paysim}. Lopez-Rojas, Axelsson and Baca
+subsequently study threshold-based fraud controls with the simulator,
+considering both detection and effects on legitimate customers~\cite{lopez2018controls}.
+This progression connects benchmark generation to the operating consequences
+of a control policy. It motivates keeping input availability and alert
+thresholds explicit when comparing learned models with fixed rules.
+
+These works also distinguish two research questions: whether simulated
+transactions support useful experiments, and whether a particular detector
+transfers to a different financial environment. The project uses PAYSim for
+controlled comparisons of balance access and feature representations.
+
+\subsubsection{IEEE-CIS ensembles and interpretable representations}
+Moradi, Tarif and Homaei compare tree ensembles and stacking on IEEE-CIS,
+alongside feature engineering and resampling strategies~\cite{moradi2025ieee}.
+Their work motivates studying combinations of learners while considering class
+imbalance as part of the experimental design. Kang and Kim investigate a
+different trade-off: an interpretable Explainable Boosting Machine pipeline
+using concept and raw features, evaluated with chronological and
+pseudo-entity-disjoint holdouts~\cite{kang2026ieee}. Together, the studies show
+that prediction, representation and interpretability are distinct comparison
+axes.
+
+The author-published [ods.ai] No Fosters for Fraudsters competition repository provides
+a complementary engineering example: its model description states that
+LightGBM is used to stack 20 LightGBM and five CatBoost
+models~\cite{kovalev2019ieee}. It is cited as a traceable competition
+implementation, separately from the conference and journal studies above.
+
+\subsubsection{Bitcoin transaction graphs and temporal modeling}
+Weber et al. introduce the Elliptic benchmark and compare tabular and graph
+approaches, reporting strong Random Forest performance~\cite{weber2019elliptic}.
+Their workshop tutorial establishes both a transaction-graph learning task and
+a reason to retain tabular references. Pareja et al. develop EvolveGCN, which
+uses recurrent updates of graph-convolution parameters to model evolving
+graphs~\cite{pareja2020evolvegcn}. Their experiments include temporally split
+Elliptic node classification and examine changes in performance over time.
+
+The contrast is useful for this project: neighborhood aggregation and temporal
+adaptation are related but distinct capabilities. GraphSAGE, GCN and GAT
+provide different aggregation mechanisms, while EvolveGCN illustrates a
+separate temporal-modeling direction for future comparison.
+
+\begin{table}[htbp]
+\centering\small
+\caption[Selected studies and their relevance]{Selected dataset studies and their relevance. Differences in features, partitions and selection procedures prevent direct transfer of published scores to this project.}
+\label{tab:background-literature}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Study & Setting & Main connection to the project \\
+\midrule
+Lopez-Rojas et al. (2016)~\cite{lopez2016paysim} & PAYSim & Simulation and public-data availability. \\
+Lopez-Rojas et al. (2018)~\cite{lopez2018controls} & PAYSim & Threshold controls and legitimate-customer impact. \\
+Moradi et al. (2025)~\cite{moradi2025ieee} & IEEE-CIS & Tree ensembles, stacking and imbalance handling. \\
+Kang and Kim (2026)~\cite{kang2026ieee} & IEEE-CIS & Interpretable representations and temporal/entity holdouts. \\
+Weber et al. (2019)~\cite{weber2019elliptic} & Elliptic & Transaction graphs and tabular/graph comparison. \\
+Pareja et al. (2020)~\cite{pareja2020evolvegcn} & Elliptic & Dynamic graph-convolution parameters and temporal evaluation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\FloatBarrier
+
+\subsection{Position of the project}
+The literature supplies complementary perspectives on representation,
+classification, operating policies and model combination. The project's role
+is to bring these perspectives into one documented comparison platform across
+five settings. Its common catalog supports comparisons of feature access,
+graph context and risk-scoring assumptions. The next reporting stage will
+specify the adapters and experimental protocol in a dedicated methodology
+chapter, using the concepts and studies reviewed here.
 \clearpage

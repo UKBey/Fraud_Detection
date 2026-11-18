@@ -1,65 +1,138 @@
 \section{Introduction}
 \label{sec:introduction}
 
-Financial transaction monitoring requires decisions under class imbalance and
-uncertainty. A detector must identify suspicious activity while limiting the
-number of legitimate transactions sent for investigation. A high aggregate
-accuracy can conceal poor minority-class detection. Precision, recall, F1 and
-precision--recall analysis provide complementary views of these
-errors~\cite{saito2015precision}.
+Financial fraud detection requires more than assigning a class to a transaction.
+A useful detector must identify suspicious activity, control false alarms and
+retain enough information for its decisions and measured performance to be
+examined. These requirements become harder when illicit activity is rare,
+transaction patterns change over time, and available data differs between
+financial services. A high accuracy value can therefore be an inadequate
+summary of a detector's usefulness; precision, recall and precision--recall
+analysis are needed to examine minority-class performance~\cite{saito2015precision}.
 
-This project addresses the software design problem of comparing fraud detection
-approaches across different data representations. PAYSim contains simulated
-mobile-money transactions; IEEE-CIS contains anonymized e-commerce transaction
-and identity information; Elliptic represents Bitcoin transactions and payment
-flows~\cite{lopez2016paysim,ieeecis2019,weber2019elliptic}. Their labels,
-identifiers, time units and relational information are not interchangeable.
-Consequently, a comparison platform must adapt each dataset explicitly rather
-than assume that a single column schema or graph definition fits all cases.
+This project develops a local experimentation platform for comparing financial
+fraud detection methods under explicit data and evaluation contracts. It brings
+together tabular classifiers, graph neural networks, two distinct risk-scoring
+approaches and combinations of model predictions. The central engineering goal
+is a consistent comparison workflow, rather than a claim that one algorithm is
+universally suitable for every financial dataset.
 
-\subsection{Problem definition and objectives}
-The system receives labeled historical data, constructs chronological training,
-validation and test partitions, and evaluates a detector on the designated test
-period. The positive class denotes fraud in PAYSim and IEEE-CIS, and illicit
-activity among labeled transactions in Elliptic. These targets do not describe
-identical real-world behavior.
+\subsection{Motivation and problem context}
+A transaction can be described by its own attributes, by earlier activity linked
+to an account, or by its position in a network. These views provide different
+kinds of evidence. An unusual amount may matter in one setting, while repeated
+relationships or a balance change may be more informative in another. A model
+comparison becomes difficult to interpret when these input differences are
+hidden behind a single performance table.
 
-The objectives are to implement a common numerical risk scoring interface,
-compare it with tabular and graph-based baselines, retain experiment parameters
-and artifacts, and expose evaluation through a local dashboard. Established
-models provide reference points, while the common algorithm provides an
-inspectable method whose scoring procedure is shared across datasets.
+The project uses three public data sources: PAYSim mobile-money transactions,
+IEEE-CIS e-commerce records and the Elliptic Bitcoin transaction graph. PAYSim
+is simulated, IEEE-CIS is anonymized, and Elliptic's positive label denotes
+illicit activity rather than the same transaction-fraud target used in the
+other two sources~\cite{lopez2016paysim,ieeecis2019,weber2019elliptic}.
+Their results must consequently be interpreted within each setting. A score
+measured on one source cannot by itself establish superiority on another.
+
+\subsection{Problem definition and study scope}
+The software accepts supported benchmark files, constructs time-ordered
+partitions and supplies model-specific numerical and relational inputs through
+dataset adapters. A detector produces a score and a thresholded decision for
+each evaluated transaction. Labels are used for supervised training and
+performance measurement; their role differs for the fixed-rule scorer, which
+makes predictions without fitting to dataset labels or distributions.
+
+There are five experimental settings, not five independent datasets. PAYSim is
+examined with and without balance fields using the same records and temporal
+partitions. IEEE-CIS forms a third setting. Elliptic is examined both before
+step 43 and in a later-period stress test. The shared catalog contains 13
+named methods for every setting. The learning principles are retained across
+adapters, while the meaning of graph nodes, available features and prediction
+targets is documented rather than assumed to be identical.
+
+\subsection{Objectives and guiding questions}
+The project has four connected objectives:
+\begin{enumerate}
+  \item provide a common experiment interface while making dataset-specific
+        feature and graph adaptations visible;
+  \item compare tabular, graph-based and risk-scoring methods under recorded
+        feature, class-weighting and decision-threshold policies;
+  \item examine whether hard voting, calibrated soft voting or a learned
+        combination of model scores improves on a single-model reference;
+  \item preserve dated configurations, predictions, metrics and execution logs
+        so that experiments can be inspected from the dashboard.
+\end{enumerate}
+
+These objectives lead to three guiding questions. How does access to balances,
+behavioral history or graph context affect a comparison? Can one fixed scoring
+procedure remain useful when only its dataset adapter changes? Can model
+combinations improve detection without selecting their winners on test results?
+Together, these questions connect feature availability, learning strategy and
+model combination to a common comparison framework.
+
+\subsection{Platform overview and contribution}
+Figure~\ref{fig:initial-workflow} summarizes the implemented workflow. The
+dashboard is the experiment entry point: users select data, models and supported
+parameters, submit individual or batch jobs, inspect logs and compare dated
+results. It also documents the dataset features and exposes ensemble searches.
+Jobs use persistent records and stored artifacts; notebook execution is not
+required for this workflow.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{initial_comparison_workflow.pdf}
+  \caption[Platform comparison workflow]{Comparison workflow in the current platform. Dataset-specific
+  adapters preserve the common experiment interface while documenting different
+  numerical features and graph meanings.}
+  \label{fig:initial-workflow}
+\end{figure}
+
+The contribution is the integration of these components into an inspectable
+comparison system. The Common Reference Risk Algorithm learns feature evidence
+from labeled training data. The separate Fixed-Rule Risk Algorithm uses a shared,
+predefined scoring policy and semantic adapters. They are engineering baselines
+with different assumptions, not interchangeable names for one method.
+Likewise, adding graph features to XGBoost is different from training a graph
+neural network, and combining trained model scores is different from retraining
+the underlying models for each combination.
+
+\subsection{Scope and evaluation limits}
+The study concerns offline benchmark comparisons. PAYSim balance-enabled
+experiments can use post-transaction values, and Elliptic models can use an
+observed same-step graph. IEEE-CIS associations are proxy identities. The two
+Elliptic settings overlap in time and are treated as related scenarios.
+
+The current evaluation produces \emph{development-stage holdout results}.
+Validation-monitored base checkpoint selection and learned base thresholds use
+the entire validation period; the subsequent ensemble fitting, threshold and
+ranking blocks are therefore not independent of base-model selection. The
+single-model reference retains its saved threshold, which may be selected on
+full validation or set manually or by policy; soft voting and stacking select
+thresholds on a separate block. Previously inspected test
+periods support development comparisons; independent performance assessment
+requires a new, unexamined period. Selection uncertainty is also important:
+one recorded Elliptic pre-43 ranking block has 60 positives, whereas a full
+search considers up to 24,534 candidates, making chance differences between
+highly ranked combinations more likely.
+
+The fixed policy is retained across settings as a control of portability under
+one unchanged rule set. Its Elliptic graph evidence reaches at most 35 points
+against a 60-point threshold, so that operating point produces no positive
+alerts. Including it in a two-member hard vote also yields only negative
+decisions under the strict-majority rule. This behavior motivates comparing
+rule coverage as well as prediction scores. Real-time payment authorization
+and a generic service for arbitrary uploaded schemas are outside the current
+platform scope.
 
 \ifdefined\introbackgroundonly
-\subsection{Scope and research questions}
+This submission contains the cover, contents and illustration lists, followed
+by the Introduction and Background. Section~\ref{sec:background_study} develops
+the dataset, modeling and evaluation concepts needed to understand the project.
+Experimental result tables and conclusions are outside this submission.
 \else
-\subsection{Scope, questions and current findings}
+Section~\ref{sec:background_study} develops the technical background.
+The subsequent sections describe requirements, the implemented design,
+experiments and conclusions. Historical result tables must be read with their
+recorded experiment snapshot and evaluation limitations.
 \fi
-The work considers offline experiments. It asks whether a shared scoring
-procedure can be reused through dataset adapters, how its errors compare with
-existing models on the same test periods, and how performance changes under a
-temporal regime shift. Real-time blocking, production banking integration and
-classification of newly uploaded unlabeled files are outside the implemented
-scope.
-
-\ifdefined\introbackgroundonly
-Comparisons must state feature availability, class handling and threshold
-selection. A shared interface does not imply identical tasks or equal
-predictive performance across datasets.
-
-This submission presents the introduction and technical background.
-Section~\ref{sec:background_study} introduces the datasets, model families,
-evaluation principles and relevant prior work.
-\else
-The current risk algorithm achieved F1 values of 57.13\%, 29.49\% and 85.76\% on
-PAYSim, IEEE-CIS and pre-change Elliptic, respectively. Its F1 fell to 0.85\%
-after the Elliptic change point. These development results motivate careful
-analysis of feature access and temporal robustness rather than a claim that
-one method is best for every dataset.
-
-Section~\ref{sec:background_study} introduces the data and methods.
-Sections~\ref{sec:motivation} and~\ref{sec:objectives} describe requirements and
-the implemented design. Section~\ref{sec:experiments} presents recorded results
-and limitations, followed by the conclusion in Section~\ref{sec:conclusion}.
-\fi
+\FloatBarrier
 \clearpage

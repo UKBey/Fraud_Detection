@@ -1,0 +1,280 @@
+% Reserved for the later Method/System Design chapter; not included by initial_report.tex.
+\section{Experimental Protocol}
+\label{sec:current-experimental-protocol}
+
+This section records the current adapters, scoring policies and evaluation
+workflow. It accompanies the project sources for the later methodology report.
+
+\subsection{Dataset settings and common catalog}
+\begin{table}[htbp]
+\centering\small
+\caption[Five experimental settings]{Five project settings derived from three data sources. Time boundaries
+are project-defined; the sources do not supply these exact evaluation splits.}
+\label{tab:initial-settings}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Setting & Partition definition & Main interpretation \\
+\midrule
+PAYSim, balances included & First 70\%, next 15\%, final 15\% of distinct sorted step values & Offline access to model-specific balance evidence. \\
+PAYSim, balances excluded & Identical partitions and transactions & Balance access is removed across the model catalog. \\
+IEEE-CIS & Timestamp boundaries at the 70\% and 85\% row positions & An internal chronological holdout of labeled training data. \\
+Elliptic, pre-43 & Train 1--28; validation 29--34; test 35--42 & Earlier-period evaluation. \\
+Elliptic, stress test & Train 1--34; validation 35--42; test 43--49 & Later-period distribution-shift evaluation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:initial-settings} defines the study settings. PAYSim splitting
+uses the \texttt{step} column; its percentages refer to distinct steps, not
+transaction counts. IEEE-CIS keeps transactions with the same timestamp on the
+same side of a boundary, so row proportions can differ slightly from
+70/15/15. For Elliptic, the original study reports a marked late-period change
+around step 43~\cite{weber2019elliptic}; the stress setting therefore examines a
+different temporal regime. These two Elliptic settings overlap in data usage
+and must not be pooled as independent datasets.
+\FloatBarrier
+
+\begin{table}[htbp]
+\centering\small
+\caption[Common catalog of 13 methods]{The common catalog of 13 methods. A common name preserves the learning
+principle; feature and graph adaptations remain dataset-specific.}
+\label{tab:initial-models}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\linewidth}{@{}p{4.4cm}X@{}}
+\toprule
+Method & Role in the comparison \\
+\midrule
+Logistic Regression & Linear supervised baseline. \\
+Random Forest & Randomized tree-ensemble baseline. \\
+XGBoost & Boosted trees using the base feature representation. \\
+Behavioral XGBoost & XGBoost with behavioral or explicitly adapted neighborhood context. \\
+Graph + XGBoost & XGBoost with numerical relationship features. \\
+CatBoost & Boosted trees with categorical-feature processing. \\
+LightGBM & Histogram-based boosted-tree baseline. \\
+Extended LightGBM & LightGBM with a broader feature representation. \\
+GraphSAGE & Learned neighborhood aggregation. \\
+GCN & Degree-normalized graph convolution. \\
+GAT & Attention-weighted graph aggregation. \\
+\shortstack[l]{Common Reference Risk\\Algorithm} & Supervised feature-evidence scoring. \\
+Fixed-Rule Risk Algorithm & Predefined semantic risk points; no dataset fitting. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\FloatBarrier
+
+\subsection{Graph learning and the meaning of relationships}
+A graph is written as $G=(V,E)$, where $V$ denotes nodes and $E$ denotes
+relationships. A graph neural network learns representations by exchanging
+information over neighborhoods. GraphSAGE learns a neighborhood-aggregation
+function, enabling embeddings to be produced from node attributes and sampled
+neighbors~\cite{hamilton2017graphsage}. GCN uses degree-normalized graph
+convolution~\cite{kipf2017gcn}; GAT learns attention weights for neighboring
+messages~\cite{velickovic2018gat}. These mechanisms describe how information is
+combined, not a guarantee of improved fraud detection or a causal explanation
+of a flagged transaction.
+
+The adapters use different graph semantics. In PAYSim, account identifiers form
+nodes and transactions form links. In IEEE-CIS, proxy entities derived from
+card and device/email information form transaction links. The GNN classifier
+for these sources therefore predicts a transaction-link label. Neighbor sampling
+is restricted to times strictly earlier than the transaction being classified;
+current and same-time links are excluded from its message context.
+For endpoints $u$ and $v$, the decoder concatenates the two learned node
+embeddings with the transaction feature vector $x_{uv}$ and applies an MLP:
+\begin{equation}
+ s(u,v)=\sigma\!\left(\mathrm{MLP}
+       ([h_u\,\Vert\,h_v\,\Vert\,x_{uv}])\right).
+ \label{eq:initial-edge-decoder}
+\end{equation}
+Here $\Vert$ denotes concatenation, $\sigma$ is the sigmoid function, and the
+MLP produces a scalar logit. Thus the edge score uses both endpoint
+representations and transaction attributes.
+
+For Elliptic, a node is itself a transaction, so the target is a node label.
+The implementation processes same-step snapshots and may use unknown-class
+neighbors without using their labels. This is an offline graph-context
+assumption. Behavioral XGBoost on Elliptic uses neighborhood means of local
+features as an adaptation; it does not reconstruct account spending history.
+The names in Table~\ref{tab:initial-models} therefore need these accompanying
+input definitions to support meaningful comparison.
+
+\subsection{Two distinct risk-scoring approaches}
+The \emph{Common Reference Risk Algorithm} is a supervised evidence scorer.
+For each numerical feature, bins are derived from finite legitimate
+(class 0) training values. Smoothed frequencies for both labeled classes yield
+directional log-frequency-ratio evidence. Clipped feature evidence is combined
+using weights derived from the separation of the two class distributions, and
+a sigmoid maps the result to a bounded score. Its threshold is selected using
+validation F1. This resembles likelihood-ratio and weight-of-evidence ideas,
+but its weighted average is not the standard Naive Bayes posterior log-odds
+sum~\cite{mitchell2020bayes}. The score must not be described as either
+label-free or automatically calibrated.
+
+The separate \emph{Fixed-Rule Risk Algorithm} does not fit distributions,
+feature weights or thresholds from a dataset. Adapters supply semantic fields,
+such as balance changes, strict-prior event counts or graph motifs. In version
+3, correlated rules are grouped and only the largest contribution within each
+group is counted. If $a_r(x)\in[0,1]$ is a rule's activation and $w_r$ is its
+predefined point value, the scoring structure is
+\begin{equation}
+ s_{\mathrm{fixed}}(x)=\frac{1}{100}\min\!\left\{100,
+       \sum_{g}\max_{r\in g}\bigl(w_r a_r(x)\bigr)\right\},
+ \qquad \tau_{\mathrm{fixed}}=0.60.
+ \label{eq:initial-fixed}
+\end{equation}
+Rules lacking required inputs contribute no evidence; missing fields do not
+cause the remaining contributions to be rescaled upward. In the current
+Elliptic adapter, available graph evidence contributes at most 35 points, so
+it cannot cross the 60-point alarm threshold. In both Elliptic settings this
+is consequently a fixed-policy baseline that is \emph{non-operational for
+positive alerts}: every binary prediction is negative, and recall and F1 are
+zero when positive examples are present. The raw risk scores can still carry
+ranking information, so their AP need not be zero. In hard voting the model
+always casts a negative vote. In particular, a two-member hard-voting group
+containing it cannot produce a positive decision, because one positive vote
+is only a tie. This is a documented policy/input limitation, not evidence that
+unflagged or unknown transactions are legitimate. Prediction can precede
+label access, but labels are still needed to measure performance.
+Previous development feedback influenced rule design; absence of fitting in a
+run does not establish independence from earlier test inspection.
+
+\subsection{Temporal evaluation and information availability}
+Training, validation and test periods have different chronological roles. Learned imputation,
+scaling, category vocabularies and class weights are estimated from training
+data. In the current implementation, checkpoint/iteration selection for models
+that use validation monitoring accesses the \emph{entire} validation period.
+Learned base-model decision thresholds are also selected by F1 on the entire
+validation period and then frozen. A manually specified reference-risk threshold
+is an exception. Fixed rules also retain a predefined 60-point threshold that
+is not selected on validation data.
+
+Table~\ref{tab:initial-data-access} makes the access pattern explicit. Dividing
+validation into three blocks for the later ensemble stage does not reverse its
+earlier use in base-model selection. These blocks represent chronological
+\emph{roles}, not independent selection samples for the complete pipeline.
+
+\begin{table}[htbp]
+\centering\small
+\caption[Data access in the current evaluation pipeline]{Data access in the current pipeline. The last validation block is reused by base-model selection before ensemble ranking; the later test period is a development-stage holdout.}
+\label{tab:initial-data-access}
+\renewcommand{\arraystretch}{1.13}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Stage & Records and labels used \\
+\midrule
+Base parameter fitting and preprocessing & Training period. \\
+Base checkpoint/iteration selection, where used & Entire validation period. \\
+Automatically selected base threshold; reference and hard-vote operating points & Entire validation period; saved thresholds are reused. Manually specified and fixed-rule thresholds are not fitted. \\
+Soft calibration and stacking meta-model & First approximately 50\% of validation time groups. \\
+Soft/stacking threshold selection & Next approximately 25\% of validation time groups. \\
+Ensemble and single-reference selection & Last approximately 25\% of validation time groups. AP, then F1; this block has already influenced base selection. \\
+Selected-model holdout scoring & Later test period, already inspected in project development; not an untouched independent evaluation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\FloatBarrier
+
+Time ordering alone does not ensure that every feature is suitable for live
+use. Post-transaction balances are retrospective, proxy identifiers can be
+ambiguous, and published anonymous aggregates can have incompletely known
+time semantics. Same-step Elliptic structure is observable only under the
+stated snapshot assumption. These conditions must be reported alongside a
+score rather than hidden by a common model interface.
+
+\subsection{Voting, stacking and combination search}
+An ensemble combines several base-model outputs. Hard voting combines class
+decisions; soft voting combines continuous scores~\cite{sklearnvoting}.
+For a group $S$ with $m=|S|\geq2$, this project uses
+\begin{align}
+ v_S(x)&=\frac{1}{m}\sum_{j\in S}\mathbf{1}\{s_j(x)\geq\tau_j\},
+ &\widehat{y}_{\mathrm{hard}}(x)&=\mathbf{1}\{v_S(x)>1/2\},
+ \label{eq:initial-hard}\\
+ s_{\mathrm{soft},S}(x)&=\frac{1}{m}\sum_{j\in S}c_j(s_j(x)),
+ \label{eq:initial-soft}
+\end{align}
+where $\tau_j$ is the saved base threshold and $c_j$ is a fitted sigmoid
+calibration function. A tied hard vote produces no alarm. Its AP is computed
+from the vote fraction, which can have fewer distinct levels than a base
+model's raw scores. Soft voting uses an equal-weight average after calibration;
+fitting a calibration function is an additional supervised step and does not
+by itself guarantee good calibration~\cite{sklearncalibration}.
+
+Stacking learns a second-level predictor from base-model outputs. Standard
+cross-validated stacking uses out-of-fold predictions to train this
+predictor~\cite{sklearnstacking}. Here the implemented variant uses a
+chronological held-out block instead: an L2-regularized logistic regression
+is fitted to standardized raw base scores. This is more precisely described
+as \emph{temporal blending}. It uses labels in its fitting block, even when
+one input score comes from the otherwise label-free fixed-rule algorithm.
+
+With all 13 base methods selected, the number of groups of size at least two is
+\begin{equation}
+ N=\sum_{k=2}^{13}\binom{13}{k}=2^{13}-1-13=8{,}178.
+ \label{eq:initial-combinations}
+\end{equation}
+Trying three combination methods gives 24,534 candidates per setting and
+122,670 across all five settings. Users can restrict the minimum and maximum
+group size within 2--13. A single model is displayed only as a reference, not
+as a one-member ensemble candidate. Its raw-score AP and saved-threshold F1
+are measured on the same ranking period, and its row appears at the appropriate
+position in the selected dashboard sort order.
+The single reference keeps its saved threshold, which may be selected on the
+full validation period, manually specified, or fixed by policy, whereas soft
+voting and stacking select theirs on the middle block.
+Their F1 values therefore do not constitute a comparison with an identical
+threshold-selection policy. AP itself is independent of the operating
+threshold, but validation-based base checkpoint selection still affects the
+score functions being compared. The report does not claim that these policies
+have been equalized or that independent selection data have been implemented.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{initial_temporal_protocol.pdf}
+  \caption[Chronological ensemble evaluation and validation reuse]{Chronological roles and data reuse in ensemble evaluation. The full-validation stage above the three blocks shows prior base-model selection access. Percentages refer to
+  distinct validation time groups, so the row counts need not match those
+  percentages exactly. Finalists are chosen before the current search's holdout scoring; that holdout has previously been inspected during development.}
+  \label{fig:initial-temporal-protocol}
+\end{figure}
+
+Figure~\ref{fig:initial-temporal-protocol} shows three consecutive portions
+of validation: approximately 50\% for calibration and the meta-model, 25\% for
+soft/stacking threshold selection, and 25\% for candidate ranking. Equal
+timestamps remain together and every block must contain both classes.
+Candidates are ordered by AP, then F1; the first 10 combinations per setting
+are frozen before development-stage holdout scoring in the current search.
+The last block is not independent of earlier base-model selection.
+Base models are not retrained for
+every group, although each stacking group fits its own meta-model.
+The recorded five-setting searches satisfy the two-class requirement in all
+15 validation blocks, as shown in Table~\ref{tab:initial-validation-classes}.
+These counts confirm feasibility for the recorded snapshot; they do not
+guarantee that a future dataset or different split will satisfy it.
+
+\begin{table}[htbp]
+\centering\small
+\caption[Validation-block class counts]{Recorded validation-block class counts, checked on 31 October 2026. Each cell is positive / negative; unknown Elliptic labels are excluded. PAYSim settings share the same partitions.}
+\label{tab:initial-validation-classes}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Setting & Fitting block & Threshold block & Ranking block \\
+\midrule
+PAYSim, balances included & 578 / 117,732 & 284 / 59,331 & 318 / 12,904 \\
+PAYSim, balances excluded & 578 / 117,732 & 284 / 59,331 & 318 / 12,904 \\
+IEEE-CIS & 1,595 / 42,782 & 768 / 21,327 & 679 / 21,430 \\
+Elliptic, pre-43 & 518 / 1,890 & 342 / 981 & 60 / 896 \\
+Elliptic, stress test & 366 / 3,937 & 193 / 2,201 & 355 / 2,931 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+
+\subsection{Selection considerations}
+The Elliptic pre-43 ranking block contains 60 positive examples. Searching
+24,534 candidates on this block creates a substantial model-selection variance
+and multiple-comparison risk. The fixed-policy method is retained as a common
+control of adapter portability; its inactive Elliptic operating point is not
+optimized away after observing the results. Its presence in the catalog does
+not imply that it contributes a useful positive vote.

@@ -15,6 +15,7 @@
 \usepackage{subcaption}
 \usepackage{array}
 \usepackage[hidelinks]{hyperref}
+\urlstyle{same}
 \usepackage{graphicx}
 \usepackage[square,sort,comma,numbers]{natbib}
 \usepackage{booktabs}
@@ -24,9 +25,10 @@
 \usepackage{placeins}
 \usepackage{microtype}
 \setlength{\emergencystretch}{2em}
+\setcounter{tocdepth}{2}
 \graphicspath{{images/}}
 
-% Confirm the following cover fields with the project team before submission.
+% The project title remains a working title until the team approves it.
 \newcommand{\projecttitle}{Financial Fraud Detection and Risk Scoring}
 \newcommand{\projectauthors}{B211202551 -- Ukbe Taha Şahinkaya\\ B221202061 -- Türkbey Yozçu\\ B221202063 -- Yiğit Şeker}
 \newcommand{\projectsupervisor}{Prof.~Dr.~Devrim AKGÜN}
@@ -40,24 +42,23 @@
 % BEGIN TITLE PAGE-----------------------------------------------------------------------
 \begin{titlepage}
 \begin{center}
-\large{\textbf{T.C. \\
+\includegraphics[width=9cm]{logo.png}\par
+\vspace{0.8cm}
+{\large\bfseries T.C.\\
 SAKARYA UNIVERSITY\\
-FACULTY OF COMPUTER AND INFORMATION SCIENCES}}\\
-
+FACULTY OF COMPUTER AND INFORMATION SCIENCES\par}
+\vspace{0.3cm}
+{\large Department of Software Engineering\par}
 \vfill
-\LARGE{\textbf{SWE401 - Design Project}}\\
-\vfill
+{\Large\bfseries SWE401 -- Design Project\par}
+\vspace{0.8cm}
 {\LARGE\bfseries\projecttitle\par}
-\vspace{0.5cm} 
-
-\large{\textbf{\projectauthors}} \\
-
-\vspace{0.5cm}
-  
-\large{\textbf{Department: Software Engineering}}\\
-\large{\textbf{Supervisor: \projectsupervisor}}\\
+\vspace{1cm}
+{\large\projectauthors\par}
 \vfill
-\large{\textbf{\projectsemester}}
+{\large\textbf{Supervisor}\\\projectsupervisor\par}
+\vspace{0.7cm}
+{\large\projectsemester\par}
 \end{center}
 \end{titlepage}
 % END TITLE PAGE-----------------------------------------------------------------------
@@ -69,12 +70,10 @@ FACULTY OF COMPUTER AND INFORMATION SCIENCES}}\\
 \phantomsection
 \addcontentsline{toc}{section}{List of Figures}
 \listoffigures
-\noindent No figures are included in this preliminary submission.
 \clearpage
 \phantomsection
 \addcontentsline{toc}{section}{List of Tables}
 \listoftables
-\noindent No tables are included in this preliminary submission.
 \clearpage
 \pagenumbering{arabic}
 \input{sections/1_introduction}
